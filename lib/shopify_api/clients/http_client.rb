@@ -68,6 +68,7 @@ module ShopifyAPI
             query: request.query,
             body: request.body.class == Hash ? T.unsafe(request.body).to_json : request.body,
           }
+          request_options[:timeout] = request.timeout unless request.timeout.nil?
           request_options[:follow_redirects] = request.follow_redirects unless request.follow_redirects.nil?
 
           if request.suppress_inherited_http_auth
