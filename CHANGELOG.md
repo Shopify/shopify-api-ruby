@@ -2,6 +2,8 @@
 
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
+- Deriving an Admin session ID now requires an Admin session token. `session_id_from_shopify_id_token` and `current_session_id` raise `ShopifyAPI::Errors::InvalidJwtTokenError` for tokens from other Shopify surfaces.
+- `ShopifyAPI::Webhooks::Registry.process` raises `ShopifyAPI::Errors::InvalidWebhookError` when a signed request body isn't a JSON object.
 
 ## 16.4.0 (2026-11-05)
 - [#1481](https://github.com/Shopify/shopify-api-ruby/pull/1481) `ShopifyAPI::Auth::TokenExchange.exchange_token` now raises `ShopifyAPI::Errors::InvalidJwtTokenError` when token exchange rejects the session token with `invalid_identity_session`, matching the existing `invalid_subject_token` handling.
