@@ -2,6 +2,7 @@
 
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
+- Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
 
 ## 16.4.1 (2026-12-07)
 - Deriving an Admin session ID now requires an Admin session token. `session_id_from_shopify_id_token` and `current_session_id` raise `ShopifyAPI::Errors::InvalidJwtTokenError` for tokens from other Shopify surfaces.
