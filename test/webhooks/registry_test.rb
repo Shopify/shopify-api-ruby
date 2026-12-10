@@ -313,6 +313,19 @@ module ShopifyAPITest
         end
       end
 
+      def test_process_requires_a_json_object_body
+        ShopifyAPI::Utils::HmacValidator.stubs(:validate).returns(true)
+
+        ["[]", '"text"', "{"].each do |body|
+          request = ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: @headers)
+          error = assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
+            ShopifyAPI::Webhooks::Registry.process(request)
+          end
+
+          assert_equal("Webhook body is not a JSON object.", error.message)
+        end
+      end
+
       def test_process_no_handler
         @headers["x-shopify-topic"] = "non_registered_topic"
 

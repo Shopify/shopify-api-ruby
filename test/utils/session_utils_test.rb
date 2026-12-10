@@ -49,6 +49,36 @@ module ShopifyAPITest
         end
       end
 
+      def test_session_id_from_shopify_id_token_rejects_invalid_admin_claims
+        [
+          { iss: "https://#{@shop}/not-admin" },
+          { iss: "https://other-shop.example/admin" },
+          { dest: "http://#{@shop}" },
+          { dest: "https://#{@shop}/some-path" },
+        ].each do |claims|
+          token = JWT.encode(@jwt_payload.merge(claims), ShopifyAPI::Context.api_secret_key, "HS256")
+
+          [true, false].each do |online|
+            assert_raises(ShopifyAPI::Errors::InvalidJwtTokenError, claims.inspect) do
+              ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token(id_token: token, online: online)
+            end
+          end
+        end
+      end
+
+      def test_session_id_from_shopify_id_token_accepts_supported_admin_claim_forms
+        [
+          { iss: "#{@shop}/admin" },
+          { dest: "https://#{@shop}/" },
+        ].each do |claims|
+          token = JWT.encode(@jwt_payload.merge(claims), ShopifyAPI::Context.api_secret_key, "HS256")
+          assert_equal(
+            @expected_offline_session_id,
+            ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token(id_token: token, online: false),
+          )
+        end
+      end
+
       def test_session_id_from_shopify_id_token_raises_missing_jwt_token_error
         [
           nil,
