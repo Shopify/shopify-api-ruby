@@ -7,7 +7,7 @@ module ShopifyAPITest
   module Auth
     class ClientCredentialsTest < Test::Unit::TestCase
       # Generated once per process: key generation is slow and no expected value depends on which key it is.
-      EC_PRIVATE_KEY = OpenSSL::PKey::EC.generate("prime256v1")
+      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(2048)
 
       def setup
         super()
@@ -96,7 +96,7 @@ module ShopifyAPITest
           shop: @shop,
           client_id: ShopifyAPI::Context.api_key,
           kid: "test-key-2026-10",
-          private_key: EC_PRIVATE_KEY,
+          private_key: RSA_PRIVATE_KEY,
         )
         audience = JWT.decode(assertion, nil, false).first["aud"]
         stub_request(:post, audience)
@@ -127,7 +127,7 @@ module ShopifyAPITest
         assertion = ShopifyAPI::Auth::ClientAssertion.create(
           shop: @shop,
           kid: "test-key-2026-10",
-          private_key: EC_PRIVATE_KEY,
+          private_key: RSA_PRIVATE_KEY,
         )
         captured_request = capture_token_request
 
