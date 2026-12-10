@@ -2,7 +2,8 @@
 
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
-- ⚠️ [Breaking] `ShopifyAPI::Auth::ClientAssertion.create` no longer signs with EC P-256 keys (`ES256`). It signs only with an RSA private key (`RS256`), and raises `ShopifyAPI::Errors::InvalidClientAssertionError` for an EC key on any curve. Shopify no longer accepts new `ES256` keys: register an RSA key of 3072 bits or more instead.
+- ⚠️ [Breaking] `ShopifyAPI::Auth::ClientAssertion.create` no longer signs with EC P-256 keys (`ES256`). It signs only with an RSA private key (`RS256`), and raises `ShopifyAPI::Errors::InvalidClientAssertionError` for an EC key on any curve. Shopify no longer accepts new `ES256` keys: register an RSA key of at least 3072 bits instead.
+- ⚠️ [Breaking] `ShopifyAPI::Auth::ClientAssertion.create` now requires an RSA key of at least 3072 bits, up from 2048, and raises `ShopifyAPI::Errors::InvalidClientAssertionError` for a smaller one. Shopify requires 3072 bits for newly registered keys.
 - Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
 
 ## 16.4.1 (2026-12-07)

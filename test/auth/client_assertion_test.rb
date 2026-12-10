@@ -8,7 +8,7 @@ module ShopifyAPITest
     class ClientAssertionTest < Test::Unit::TestCase
       # Generated once per process: key generation is slow, and every assertion here is verified against the
       # matching public key, so which key is generated does not change any expected value.
-      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(2048)
+      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(3072)
       EC_PRIVATE_KEY = OpenSSL::PKey::EC.generate("prime256v1")
       FIXED_TIME = Time.at(1_760_000_000)
 
@@ -47,7 +47,7 @@ module ShopifyAPITest
         assertion = create_assertion(private_key: RSA_PRIVATE_KEY)
 
         assert_raises(JWT::VerificationError) do
-          JWT.decode(assertion, OpenSSL::PKey::RSA.generate(2048).public_key, true, algorithm: "RS256")
+          JWT.decode(assertion, OpenSSL::PKey::RSA.generate(3072).public_key, true, algorithm: "RS256")
         end
       end
 
@@ -249,12 +249,12 @@ module ShopifyAPITest
         end
       end
 
-      def test_create_rejects_an_rsa_key_below_two_thousand_forty_eight_bits
+      def test_create_rejects_an_rsa_key_below_three_thousand_seventy_two_bits
         error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
-          create_assertion(private_key: OpenSSL::PKey::RSA.generate(1024))
+          create_assertion(private_key: OpenSSL::PKey::RSA.generate(2048))
         end
 
-        assert_match(/at least 2048 bits/, error.message)
+        assert_equal("RSA private_key is 2048 bits. Use an RSA key of at least 3072 bits.", error.message)
       end
 
       def test_create_rejects_an_ec_key_on_any_curve_with_the_es256_removal_message
@@ -264,8 +264,7 @@ module ShopifyAPITest
           end
 
           assert_equal(
-            "EC keys (ES256) are no longer supported. Sign with an OpenSSL::PKey::RSA private key (RS256) " \
-              "of 3072 bits or more, which Shopify requires for newly registered keys.",
+            "EC keys (ES256) are no longer supported. Use an RSA key of at least 3072 bits (RS256).",
             error.message,
           )
         end

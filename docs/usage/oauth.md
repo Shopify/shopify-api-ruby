@@ -377,7 +377,7 @@ default for `client_id`.
 | `shop` | `String` | Yes | - | The shop's permanent `{shop}.myshopify.com` domain, which becomes the assertion's `aud`. Only case and surrounding whitespace are normalized; a bare shop handle, a full URL, an `admin.shopify.com/store/{shop}` URL, and anything that is not a `myshopify.com` domain are all rejected. Not used when `audience` is supplied. |
 | `client_id` | `String` | No | `ShopifyAPI::Context.api_key` | Your app's client ID. Becomes both `iss` and `sub`, which Shopify requires to match the `client_id` the token request sends — so the default is normally the right value. |
 | `kid` | `String` | Yes | - | The key ID of the registered public key. Surrounding whitespace is trimmed, and a `kid` longer than 255 characters is rejected, since Shopify cannot store one. |
-| `private_key` | `OpenSSL::PKey::RSA` | Yes | - | An RSA private key object, which signs with `RS256`. It must be at least 2048 bits, and Shopify requires 3072 bits or more for newly registered keys. EC keys (`ES256`) and anything else are rejected. |
+| `private_key` | `OpenSSL::PKey::RSA` | Yes | - | An RSA private key object of at least 3072 bits, which signs with `RS256`. Smaller RSA keys, EC keys (`ES256`) and anything else are rejected. |
 | `lifetime_seconds` | `Integer` | No | `60` | Must be between 1 and 300. Out-of-range values are rejected, not clamped. |
 | `audience` | `String` | No | `nil` | Sets the `aud` claim directly and skips all `shop` validation. For development environments only, where the shop's permanent domain is not a `myshopify.com` domain; you are responsible for the value. |
 

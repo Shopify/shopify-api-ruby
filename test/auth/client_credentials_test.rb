@@ -7,7 +7,7 @@ module ShopifyAPITest
   module Auth
     class ClientCredentialsTest < Test::Unit::TestCase
       # Generated once per process: key generation is slow and no expected value depends on which key it is.
-      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(2048)
+      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(3072)
 
       def setup
         super()

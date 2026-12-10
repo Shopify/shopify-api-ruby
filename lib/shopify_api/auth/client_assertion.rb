@@ -13,7 +13,7 @@ module ShopifyAPI
       # before changing it.
       MAX_LIFETIME_SECONDS = 300
       RSA_ALGORITHM = "RS256"
-      MIN_RSA_KEY_BITS = 2048
+      MIN_RSA_KEY_BITS = 3072
       # Shopify accepts a `kid` of at most 255 characters, so a longer one can never match.
       MAX_KID_LENGTH = 255
       PERMANENT_SHOP_DOMAIN = /\A[a-z0-9][a-z0-9_-]*\.myshopify\.com\z/
@@ -127,14 +127,14 @@ module ShopifyAPI
 
             if private_key.n.num_bits < MIN_RSA_KEY_BITS
               raise Errors::InvalidClientAssertionError,
-                "RSA private_key must be at least #{MIN_RSA_KEY_BITS} bits, got: #{private_key.n.num_bits}"
+                "RSA private_key is #{private_key.n.num_bits} bits. " \
+                  "Use an RSA key of at least #{MIN_RSA_KEY_BITS} bits."
             end
 
             private_key
           when OpenSSL::PKey::EC
             raise Errors::InvalidClientAssertionError,
-              "EC keys (ES256) are no longer supported. Sign with an OpenSSL::PKey::RSA private key (RS256) " \
-                "of 3072 bits or more, which Shopify requires for newly registered keys."
+              "EC keys (ES256) are no longer supported. Use an RSA key of at least #{MIN_RSA_KEY_BITS} bits (RS256)."
           else
             raise Errors::InvalidClientAssertionError,
               "private_key must be an OpenSSL::PKey::RSA private key, got: #{private_key.class}"
