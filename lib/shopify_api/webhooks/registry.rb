@@ -188,6 +188,7 @@ module ShopifyAPI
         sig { params(request: Request).void }
         def process(request)
           raise Errors::InvalidWebhookError, "Invalid webhook HMAC." unless Utils::HmacValidator.validate(request)
+          raise Errors::InvalidWebhookError, "Webhook body is not a JSON object." unless json_object?(request)
 
           handler = @registry[request.topic]&.handler
 
@@ -200,6 +201,13 @@ module ShopifyAPI
         end
 
         private
+
+        sig { params(request: Request).returns(T::Boolean) }
+        def json_object?(request)
+          request.to_signable_string.lstrip.start_with?("{") && request.parsed_body.is_a?(Hash)
+        rescue JSON::ParserError, TypeError
+          false
+        end
 
         sig do
           params(

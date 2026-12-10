@@ -46,7 +46,7 @@ module ShopifyAPI
           raise Errors::MissingJwtTokenError, "Missing Shopify ID Token" if id_token.nil? || id_token.empty?
 
           payload = Auth::JwtPayload.new(id_token)
-          shop = payload.shop
+          shop = admin_token_shop(payload)
 
           if online
             jwt_session_id(shop, T.must(payload.sub))
@@ -68,6 +68,21 @@ module ShopifyAPI
         sig { params(cookies: T::Hash[String, String]).returns(T.nilable(String)) }
         def cookie_session_id(cookies)
           cookies[Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME]
+        end
+
+        private
+
+        # Session tokens from checkout and customer account extensions are signed with the same secret, so only an
+        # Admin token's claims may select an Admin session: an https shop origin as the destination, issued by that
+        # shop's admin.
+        sig { params(payload: Auth::JwtPayload).returns(String) }
+        def admin_token_shop(payload)
+          shop = payload.dest[%r{\Ahttps://([a-z0-9][a-z0-9.-]*[a-z0-9])/?\z}i, 1]
+          unless shop && ["https://#{shop}/admin", "#{shop}/admin"].include?(payload.iss)
+            raise Errors::InvalidJwtTokenError, "Session token is not an Admin session token"
+          end
+
+          shop
         end
       end
     end
