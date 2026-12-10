@@ -2,6 +2,7 @@
 
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
+- Keep REST fields named `errors` separate from internal HTTP error tracking.
 - Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
 
 ## 16.4.1 (2026-12-07)
