@@ -1,7 +1,7 @@
 PATH
   remote: .
   specs:
-    shopify_api (16.3.1)
+    shopify_api (16.4.1)
       activesupport
       addressable (~> 2.7)
       concurrent-ruby
@@ -11,6 +11,7 @@ PATH
       logger
       oj
       openssl
+      ostruct
       securerandom
       sorbet-runtime
       zeitwerk (~> 2.5)
