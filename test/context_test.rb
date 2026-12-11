@@ -263,11 +263,96 @@ module ShopifyAPITest
       assert_nil(ShopifyAPI::Context.old_api_secret_key)
     end
 
+    def test_openssl_version_warning_is_sent_for_openssl_older_than_3_5
+      ["OpenSSL 1.1.1w  11 Sep 2023", "OpenSSL 3.0.13 30 Jan 2024", "OpenSSL 3.4.1 11 Feb 2025"].each do |version|
+        log = with_openssl_version_warning_unsent { setup_context_with_openssl_version(version) }
+
+        assert_includes(log, "[ ShopifyAPI | WARN ] Ruby uses #{version} for TLS.")
+        assert_includes(
+          log,
+          "With OpenSSL older than 3.5, TLS connections to Shopify do not use post-quantum key exchange " \
+            "(X25519MLKEM768).",
+        )
+        assert_includes(log, "use a Ruby and an openssl gem built with OpenSSL 3.5 or newer")
+        assert_includes(log, "pass openssl_version_warning: false to ShopifyAPI::Context.setup")
+      end
+    end
+
+    def test_openssl_version_warning_is_sent_once
+      log = with_openssl_version_warning_unsent do
+        output = StringIO.new
+        3.times { setup_context_with_openssl_version("OpenSSL 3.0.13 30 Jan 2024", logger: Logger.new(output)) }
+        output.string
+      end
+
+      assert_equal(1, log.scan("post-quantum").length)
+    end
+
+    def test_no_openssl_version_warning_for_openssl_3_5_or_newer
+      ["OpenSSL 3.5.0 8 Apr 2025", "OpenSSL 3.6.0 1 Oct 2025", "OpenSSL 4.0.0 14 Apr 2026"].each do |version|
+        log = with_openssl_version_warning_unsent { setup_context_with_openssl_version(version) }
+
+        assert_empty(log)
+      end
+    end
+
+    def test_no_openssl_version_warning_for_libraries_other_than_openssl
+      ["LibreSSL 3.3.6", "AWS-LC 1.48.0", ""].each do |version|
+        log = with_openssl_version_warning_unsent { setup_context_with_openssl_version(version) }
+
+        assert_empty(log)
+      end
+    end
+
+    def test_openssl_version_warning_can_be_silenced
+      log = with_openssl_version_warning_unsent do
+        setup_context_with_openssl_version("OpenSSL 3.0.13 30 Jan 2024", openssl_version_warning: false)
+      end
+
+      assert_empty(log)
+    end
+
+    def test_openssl_version_warning_follows_log_level
+      log = with_openssl_version_warning_unsent do
+        setup_context_with_openssl_version("OpenSSL 3.0.13 30 Jan 2024", log_level: :error)
+      end
+
+      assert_empty(log)
+    end
+
+    def test_openssl_version_check_reads_the_library_ruby_links
+      assert_equal(OpenSSL::OPENSSL_LIBRARY_VERSION, ShopifyAPI::Context.send(:openssl_library_version))
+    end
+
     def teardown
       ShopifyAPI::Context.deactivate_session
     end
 
     private
+
+    def with_openssl_version_warning_unsent
+      notified = ShopifyAPI::Context.instance_variable_get(:@notified_openssl_version)
+      ShopifyAPI::Context.instance_variable_set(:@notified_openssl_version, false)
+      yield
+    ensure
+      ShopifyAPI::Context.instance_variable_set(:@notified_openssl_version, notified)
+    end
+
+    def setup_context_with_openssl_version(version, logger: nil, log_level: :warn, openssl_version_warning: true)
+      output = StringIO.new
+      ShopifyAPI::Context.stubs(:openssl_library_version).returns(version)
+      ShopifyAPI::Context.setup(
+        api_key: "key",
+        api_secret_key: "secret",
+        api_version: "2023-10",
+        is_private: false,
+        is_embedded: true,
+        log_level: log_level,
+        logger: logger || Logger.new(output),
+        openssl_version_warning: openssl_version_warning,
+      )
+      output.string
+    end
 
     def clear_context
       ShopifyAPI::Context.setup(

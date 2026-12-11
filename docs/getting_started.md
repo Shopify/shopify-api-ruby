@@ -7,6 +7,7 @@ This page will outline everything you need to know and the steps you need to fol
 - A working knowledge of ruby and a web framework such as Rails or Sinatra
 - A custom app already set up in your test store or partner account
 - We recommend `ngrok` to tunnel traffic to your localhost for testing
+- For post-quantum TLS to Shopify, a Ruby linked with OpenSSL 3.5 or newer. With an older OpenSSL, `ShopifyAPI::Context.setup` logs a warning one time, and the gem continues to work. See [Post-quantum TLS and OpenSSL](../README.md#post-quantum-tls-and-openssl).
 
 ## Installation
 
