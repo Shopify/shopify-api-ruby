@@ -398,7 +398,7 @@ def authenticate_with_assertion(shop, private_key)
 end
 ```
 
-The algorithm is derived from the key, and the claims (`iss`, `sub`, `aud`, `iat`, `exp`, and a fresh `jti`
+The helper always signs with `RS256`, and the claims (`iss`, `sub`, `aud`, `iat`, `exp`, and a fresh `jti`
 per call) are built by the library. Supplying your own claims, headers, or algorithm is not supported. If
 you sign elsewhere — with a KMS or HSM, for example — skip this helper and pass the finished assertion
 string straight to `client_credentials`.
