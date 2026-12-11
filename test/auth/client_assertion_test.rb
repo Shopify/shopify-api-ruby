@@ -11,6 +11,17 @@ module ShopifyAPITest
       RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(2048)
       EC_PRIVATE_KEY = OpenSSL::PKey::EC.generate("prime256v1")
       FIXED_TIME = Time.at(1_760_000_000)
+      # OpenSSL 3.5 is the first version that has ML-DSA. On an older OpenSSL no ML-DSA key can exist, so the tests
+      # that need one are skipped there.
+      ML_DSA_PRIVATE_KEYS = ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"].to_h do |parameter_set|
+        [parameter_set, OpenSSL::PKey.generate_key(parameter_set)]
+      rescue OpenSSL::PKey::PKeyError
+        [parameter_set, nil]
+      end.freeze
+      # The object identifier of ML-DSA-65 (NIST CSOR), and its public key and signature sizes (FIPS 204, Table 2).
+      ML_DSA_65_OID = "2.16.840.1.101.3.4.3.18"
+      ML_DSA_65_PUBLIC_KEY_BYTES = 1952
+      ML_DSA_65_SIGNATURE_BYTES = 3309
 
       def setup
         super()
@@ -45,10 +56,94 @@ module ShopifyAPITest
         assert_equal(@audience, claims["aud"])
       end
 
+      def test_create_with_ml_dsa_65_key_returns_assertion_verifiable_by_the_matching_public_key
+        private_key = ml_dsa_private_key("ML-DSA-65")
+        Time.stubs(:now).returns(FIXED_TIME)
+
+        assertion = create_assertion(private_key:)
+        public_key = OpenSSL::PKey.read(private_key.public_to_pem)
+
+        assert(verify_ml_dsa_65(assertion, public_key))
+        claims, header = JWT.decode(assertion, nil, false)
+        assert_equal("ML-DSA-65", header["alg"])
+        assert_equal(@kid, header["kid"])
+        assert_equal("JWT", header["typ"])
+        assert_equal(@client_id, claims["iss"])
+        assert_equal(@client_id, claims["sub"])
+        assert_equal(@audience, claims["aud"])
+        assert_equal(FIXED_TIME.to_i, claims["iat"])
+        assert_equal(FIXED_TIME.to_i + 60, claims["exp"])
+        assert_match(/\A[0-9a-f-]{36}\z/, claims["jti"])
+      end
+
+      # Shopify reads an ML-DSA-65 key from the `AKP` JWK that the developer registers (RFC 9964): it rebuilds the
+      # SubjectPublicKeyInfo from the raw key in `pub` (RFC 9881) and verifies the signature with OpenSSL, with the
+      # empty context string.
+      def test_create_with_ml_dsa_65_key_verifies_against_the_registered_akp_jwk
+        private_key = ml_dsa_private_key("ML-DSA-65")
+        jwk = akp_jwk(private_key)
+
+        assertion = create_assertion(private_key:)
+        _header, _claims, signature = assertion.split(".")
+
+        assert_equal(ML_DSA_65_SIGNATURE_BYTES, Base64.urlsafe_decode64(signature).bytesize)
+        assert(verify_ml_dsa_65(assertion, public_key_from_akp_jwk(jwk)))
+      end
+
+      def test_create_with_ml_dsa_65_key_fails_verification_against_an_unrelated_public_key
+        assertion = create_assertion(private_key: ml_dsa_private_key("ML-DSA-65"))
+        unrelated_key = OpenSSL::PKey.generate_key("ML-DSA-65")
+
+        refute(verify_ml_dsa_65(assertion, OpenSSL::PKey.read(unrelated_key.public_to_pem)))
+      end
+
+      def test_create_with_ml_dsa_65_key_fails_verification_when_the_claims_change
+        private_key = ml_dsa_private_key("ML-DSA-65")
+        header, claims, signature = create_assertion(private_key:).split(".")
+        changed_claims = JSON.parse(Base64.urlsafe_decode64(T.must(claims))).merge("sub" => "another-client-id")
+        encoded_changed_claims = Base64.urlsafe_encode64(changed_claims.to_json, padding: false)
+        changed_assertion = [header, encoded_changed_claims, signature].join(".")
+
+        refute(verify_ml_dsa_65(changed_assertion, OpenSSL::PKey.read(private_key.public_to_pem)))
+      end
+
+      def test_create_rejects_ml_dsa_44_and_ml_dsa_87_keys
+        ["ML-DSA-44", "ML-DSA-87"].each do |parameter_set|
+          error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+            create_assertion(private_key: ml_dsa_private_key(parameter_set))
+          end
+
+          assert_equal(
+            "#{parameter_set} keys are not supported, because Shopify verifies only ML-DSA-65. Use an ML-DSA-65 key.",
+            error.message,
+          )
+        end
+      end
+
+      def test_create_rejects_an_ml_dsa_65_public_key
+        public_key = OpenSSL::PKey.read(ml_dsa_private_key("ML-DSA-65").public_to_pem)
+
+        error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+          create_assertion(private_key: public_key)
+        end
+
+        assert_equal(
+          "Could not sign with the ML-DSA-65 private_key. Pass a private key, not a public key.",
+          error.message,
+        )
+      end
+
       # The server requires exactly these claims and reads only these header members. Anything extra is at
       # best ignored and at worst rejected, so the set is pinned rather than spot-checked.
       def test_create_sets_exactly_the_expected_header_members_and_claims
         claims, header = JWT.decode(create_assertion(private_key: EC_PRIVATE_KEY), nil, false)
+
+        assert_equal(["alg", "kid", "typ"], header.keys.sort)
+        assert_equal(["aud", "exp", "iat", "iss", "jti", "sub"], claims.keys.sort)
+      end
+
+      def test_create_with_ml_dsa_65_key_sets_exactly_the_expected_header_members_and_claims
+        claims, header = JWT.decode(create_assertion(private_key: ml_dsa_private_key("ML-DSA-65")), nil, false)
 
         assert_equal(["alg", "kid", "typ"], header.keys.sort)
         assert_equal(["aud", "exp", "iat", "iss", "jti", "sub"], claims.keys.sort)
@@ -292,6 +387,15 @@ module ShopifyAPITest
         assert_match(/must be an EC private key, not a public key/, error.message)
       end
 
+      def test_create_rejects_a_key_object_that_is_neither_ml_dsa_nor_rsa_nor_ec
+        error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+          create_assertion(private_key: OpenSSL::PKey.generate_key("ED25519"))
+        end
+
+        # OpenSSL names the key type `ED25519` and LibreSSL `Ed25519`.
+        assert_match(/\Aprivate_key must be an ML-DSA-65, RSA, or EC private key, got: ED25519\z/i, error.message)
+      end
+
       def test_create_rejects_an_unsupported_key_type
         [RSA_PRIVATE_KEY.to_pem, { pem: "key" }, :key].each do |private_key|
           assert_raises(TypeError) { create_assertion(private_key:) }
@@ -313,11 +417,11 @@ module ShopifyAPITest
       # runtime check is still there.
       def test_validated_key_rejects_an_unsupported_key_type_without_echoing_the_supplied_value
         error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
-          ShopifyAPI::Auth::ClientAssertion.send(:validated_key_with_algorithm, { pem: "SUPER-SECRET-KEY" })
+          ShopifyAPI::Auth::ClientAssertion.send(:signing_algorithm, { pem: "SUPER-SECRET-KEY" })
         end
 
         assert_equal(
-          "private_key must be an OpenSSL::PKey::RSA or OpenSSL::PKey::EC private key, got: Hash",
+          "private_key must be an ML-DSA-65, RSA, or EC private key, got: Hash",
           error.message,
         )
         refute_includes(error.message, "SECRET")
@@ -343,6 +447,43 @@ module ShopifyAPITest
 
       def ec_public_key
         OpenSSL::PKey::EC.new(EC_PRIVATE_KEY.public_to_pem)
+      end
+
+      def ml_dsa_private_key(parameter_set)
+        ML_DSA_PRIVATE_KEYS.fetch(parameter_set) ||
+          skip("OpenSSL #{OpenSSL::OPENSSL_LIBRARY_VERSION} has no ML-DSA. It needs OpenSSL 3.5 or later.")
+      end
+
+      # Pure ML-DSA, with no pre-hash and the empty context string, over the JWS signing input.
+      def verify_ml_dsa_65(assertion, public_key)
+        header, claims, signature = assertion.split(".")
+
+        public_key.verify(nil, Base64.urlsafe_decode64(T.must(signature)), "#{header}.#{claims}")
+      rescue OpenSSL::PKey::PKeyError
+        false
+      end
+
+      # The public JWK that the developer registers for an ML-DSA-65 key.
+      def akp_jwk(private_key)
+        subject_public_key_info = OpenSSL::ASN1.decode(private_key.public_to_der)
+        raw_public_key = subject_public_key_info.value[1].value
+
+        assert_equal(ML_DSA_65_PUBLIC_KEY_BYTES, raw_public_key.bytesize)
+        {
+          "kty" => "AKP",
+          "alg" => "ML-DSA-65",
+          "kid" => @kid,
+          "pub" => Base64.urlsafe_encode64(raw_public_key, padding: false),
+        }
+      end
+
+      def public_key_from_akp_jwk(jwk)
+        subject_public_key_info = OpenSSL::ASN1::Sequence.new([
+          OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::ObjectId.new(ML_DSA_65_OID)]),
+          OpenSSL::ASN1::BitString.new(Base64.urlsafe_decode64(jwk.fetch("pub"))),
+        ])
+
+        OpenSSL::PKey.read(subject_public_key_info.to_der)
       end
     end
   end

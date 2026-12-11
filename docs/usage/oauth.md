@@ -377,12 +377,13 @@ default for `client_id`.
 | `shop` | `String` | Yes | - | The shop's permanent `{shop}.myshopify.com` domain, which becomes the assertion's `aud`. Only case and surrounding whitespace are normalized; a bare shop handle, a full URL, an `admin.shopify.com/store/{shop}` URL, and anything that is not a `myshopify.com` domain are all rejected. Not used when `audience` is supplied. |
 | `client_id` | `String` | No | `ShopifyAPI::Context.api_key` | Your app's client ID. Becomes both `iss` and `sub`, which Shopify requires to match the `client_id` the token request sends — so the default is normally the right value. |
 | `kid` | `String` | Yes | - | The key ID of the registered public key. Surrounding whitespace is trimmed, and a `kid` longer than 255 characters is rejected, since Shopify cannot store one. |
-| `private_key` | `OpenSSL::PKey::RSA` or `OpenSSL::PKey::EC` | Yes | - | A private key object. RSA keys must be at least 2048 bits (`RS256`); EC keys must use the P-256 curve (`ES256`). Anything else is rejected. |
+| `private_key` | `OpenSSL::PKey::PKey` | Yes | - | An ML-DSA-65 private key (`ML-DSA-65`), an `OpenSSL::PKey::RSA` private key of at least 2048 bits (`RS256`), or an `OpenSSL::PKey::EC` P-256 private key (`ES256`). Use ML-DSA-65 (or RSA of at least 3072 bits) for new keys; see [Signing keys](#signing-keys). Other ML-DSA parameter sets, smaller RSA keys, other EC curves, public keys and anything else are rejected. |
 | `lifetime_seconds` | `Integer` | No | `60` | Must be between 1 and 300. Out-of-range values are rejected, not clamped. |
 | `audience` | `String` | No | `nil` | Sets the `aud` claim directly and skips all `shop` validation. For development environments only, where the shop's permanent domain is not a `myshopify.com` domain; you are responsible for the value. |
 
 ```ruby
-# `private_key` is an OpenSSL::PKey::RSA or OpenSSL::PKey::EC private key your app loaded itself.
+# `private_key` is an ML-DSA-65, RSA, or EC private key your app loaded itself, for example with
+# OpenSSL::PKey.read(pem) once at boot.
 def authenticate_with_assertion(shop, private_key)
   assertion = ShopifyAPI::Auth::ClientAssertion.create(
     shop: shop,
@@ -398,10 +399,10 @@ def authenticate_with_assertion(shop, private_key)
 end
 ```
 
-The algorithm is derived from the key, and the claims (`iss`, `sub`, `aud`, `iat`, `exp`, and a fresh `jti`
-per call) are built by the library. Supplying your own claims, headers, or algorithm is not supported. If
-you sign elsewhere — with a KMS or HSM, for example — skip this helper and pass the finished assertion
-string straight to `client_credentials`.
+The helper selects the algorithm from the key (`ML-DSA-65`, `RS256`, or `ES256`), and the claims (`iss`,
+`sub`, `aud`, `iat`, `exp`, and a fresh `jti` per call) are built by the library. Supplying your own claims,
+headers, or algorithm is not supported. If you sign elsewhere — with a KMS or HSM, for example — skip this
+helper and pass the finished assertion string straight to `client_credentials`.
 
 Keep the signing host's clock synchronized. Shopify checks `iat` and `exp` against its own clock, so a host
 whose clock is off can sign assertions that are rejected. If the clock may drift, raise `lifetime_seconds`
@@ -418,6 +419,42 @@ Your app still needs its real client secret configured: `ShopifyAPI::Context.set
 `api_secret_key`, and other parts of this library use it, such as webhook HMAC and session-token
 verification. On the assertion path it is never read, never sent, and never used.
 
+#### Signing keys
+
+| Key | Algorithm | Use it for |
+| --- | --------- | ---------- |
+| ML-DSA-65 private key | `ML-DSA-65` | New keys. ML-DSA-65 is a post-quantum signature algorithm. It needs a Ruby whose `openssl` links OpenSSL 3.5 or later. |
+| RSA private key of 3072 bits or more | `RS256` | New keys, when your Ruby's OpenSSL is older than 3.5. |
+
+Check the OpenSSL that your Ruby uses with `ruby -ropenssl -e 'puts OpenSSL::OPENSSL_LIBRARY_VERSION'`. An
+older OpenSSL cannot load an ML-DSA key, so `OpenSSL::PKey.read` raises before the helper sees the key.
+
+The helper signs with pure ML-DSA-65 and the empty context string, as RFC 9964 defines for JWTs. It refuses
+ML-DSA-44 and ML-DSA-87 keys, because Shopify verifies only ML-DSA-65, and it never signs with another
+algorithm instead.
+
+To create an ML-DSA-65 key with the OpenSSL 3.5 command line, and the public JWK that you register for it:
+
+```bash
+openssl genpkey -algorithm ML-DSA-65 -out private.pem  # Keep it in your secret manager.
+```
+
+```ruby
+private_key = OpenSSL::PKey.read(File.read("private.pem"))
+# The JWK "pub" is the raw 1952-byte public key, base64url-encoded without padding.
+raw_public_key = OpenSSL::ASN1.decode(private_key.public_to_der).value[1].value
+jwk = {
+  kty: "AKP",
+  alg: "ML-DSA-65",
+  kid: "my-registered-key-id",
+  pub: Base64.urlsafe_encode64(raw_public_key, padding: false),
+}
+puts JSON.generate(jwk)
+```
+
+Register an RSA key as an `RSA` JWK with `alg` `RS256`. Use the same `kid` in the JWK and in the `kid:`
+argument.
+
 #### Troubleshooting
 
 A `401 invalid_client` response means the assertion was rejected. The response doesn't say why, so check
@@ -425,6 +462,7 @@ that:
 
 - the `kid` names an active key registered for this app
 - the assertion was signed with that key's private key
+- the registered JWK's `alg` is the algorithm that the key signs with: `ML-DSA-65`, `RS256`, or `ES256`
 - `aud` is `https://{the shop's permanent domain}/admin/oauth/access_token`
 - `iss` and `sub` are the `client_id` the request sends
 - the assertion is new: each one can only be used once
