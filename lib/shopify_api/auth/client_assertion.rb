@@ -13,11 +13,9 @@ module ShopifyAPI
       # before changing it.
       MAX_LIFETIME_SECONDS = 300
       RSA_ALGORITHM = "RS256"
-      EC_ALGORITHM = "ES256"
-      MIN_RSA_KEY_BITS = 2048
+      MIN_RSA_KEY_BITS = 3072
       # Shopify accepts a `kid` of at most 255 characters, so a longer one can never match.
       MAX_KID_LENGTH = 255
-      SUPPORTED_EC_CURVES = T.let(["prime256v1", "secp256r1"].freeze, T::Array[String])
       PERMANENT_SHOP_DOMAIN = /\A[a-z0-9][a-z0-9_-]*\.myshopify\.com\z/
       MYSHOPIFY_DOMAIN = "myshopify.com"
 
@@ -28,7 +26,8 @@ module ShopifyAPI
           params(
             shop: String,
             kid: String,
-            private_key: T.any(OpenSSL::PKey::RSA, OpenSSL::PKey::EC),
+            # Any key object, so that an EC key reaches the clear `ES256` error below rather than a TypeError.
+            private_key: OpenSSL::PKey::PKey,
             client_id: T.nilable(String),
             lifetime_seconds: Integer,
             audience: T.nilable(String),
@@ -49,7 +48,7 @@ module ShopifyAPI
           client_id = validated_value(client_id, "client_id")
           kid = validated_kid(kid)
           validate_lifetime!(lifetime_seconds)
-          signing_key, algorithm = validated_key_with_algorithm(private_key)
+          signing_key = validated_rsa_key(private_key)
 
           issued_at = Time.now.to_i
           claims = {
@@ -61,7 +60,7 @@ module ShopifyAPI
             "jti" => SecureRandom.uuid,
           }
 
-          JWT.encode(claims, signing_key, algorithm, { "kid" => kid, "typ" => "JWT" })
+          JWT.encode(claims, signing_key, RSA_ALGORITHM, { "kid" => kid, "typ" => "JWT" })
         end
 
         private
@@ -118,10 +117,8 @@ module ShopifyAPI
 
         # Takes `Object` so that the checks below still run for an app that has turned sorbet-runtime's
         # call validation off.
-        sig do
-          params(private_key: Object).returns([T.any(OpenSSL::PKey::RSA, OpenSSL::PKey::EC), String])
-        end
-        def validated_key_with_algorithm(private_key)
+        sig { params(private_key: Object).returns(OpenSSL::PKey::RSA) }
+        def validated_rsa_key(private_key)
           case private_key
           when OpenSSL::PKey::RSA
             unless private_key.private?
@@ -130,25 +127,17 @@ module ShopifyAPI
 
             if private_key.n.num_bits < MIN_RSA_KEY_BITS
               raise Errors::InvalidClientAssertionError,
-                "RSA private_key must be at least #{MIN_RSA_KEY_BITS} bits, got: #{private_key.n.num_bits}"
+                "RSA private_key is #{private_key.n.num_bits} bits. " \
+                  "Use an RSA key of at least #{MIN_RSA_KEY_BITS} bits."
             end
 
-            [private_key, RSA_ALGORITHM]
+            private_key
           when OpenSSL::PKey::EC
-            unless private_key.private?
-              raise Errors::InvalidClientAssertionError, "private_key must be an EC private key, not a public key"
-            end
-
-            unless SUPPORTED_EC_CURVES.include?(private_key.group.curve_name)
-              raise Errors::InvalidClientAssertionError,
-                "EC private_key must use the P-256 curve, got: #{private_key.group.curve_name}"
-            end
-
-            [private_key, EC_ALGORITHM]
+            raise Errors::InvalidClientAssertionError,
+              "EC keys (ES256) are no longer supported. Use an RSA key of at least #{MIN_RSA_KEY_BITS} bits (RS256)."
           else
             raise Errors::InvalidClientAssertionError,
-              "private_key must be an OpenSSL::PKey::RSA or OpenSSL::PKey::EC private key, " \
-                "got: #{private_key.class}"
+              "private_key must be an OpenSSL::PKey::RSA private key, got: #{private_key.class}"
           end
         end
       end

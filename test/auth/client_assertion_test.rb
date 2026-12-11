@@ -8,7 +8,7 @@ module ShopifyAPITest
     class ClientAssertionTest < Test::Unit::TestCase
       # Generated once per process: key generation is slow, and every assertion here is verified against the
       # matching public key, so which key is generated does not change any expected value.
-      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(2048)
+      RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(3072)
       EC_PRIVATE_KEY = OpenSSL::PKey::EC.generate("prime256v1")
       FIXED_TIME = Time.at(1_760_000_000)
 
@@ -34,21 +34,10 @@ module ShopifyAPITest
         assert_equal(@audience, claims["aud"])
       end
 
-      def test_create_with_ec_p256_key_returns_assertion_verifiable_by_the_matching_public_key
-        assertion = create_assertion(private_key: EC_PRIVATE_KEY)
-
-        claims, header = JWT.decode(assertion, ec_public_key, true, algorithm: "ES256")
-
-        assert_equal("ES256", header["alg"])
-        assert_equal(@kid, header["kid"])
-        assert_equal(@client_id, claims["iss"])
-        assert_equal(@audience, claims["aud"])
-      end
-
       # The server requires exactly these claims and reads only these header members. Anything extra is at
       # best ignored and at worst rejected, so the set is pinned rather than spot-checked.
       def test_create_sets_exactly_the_expected_header_members_and_claims
-        claims, header = JWT.decode(create_assertion(private_key: EC_PRIVATE_KEY), nil, false)
+        claims, header = JWT.decode(create_assertion(private_key: RSA_PRIVATE_KEY), nil, false)
 
         assert_equal(["alg", "kid", "typ"], header.keys.sort)
         assert_equal(["aud", "exp", "iat", "iss", "jti", "sub"], claims.keys.sort)
@@ -58,7 +47,7 @@ module ShopifyAPITest
         assertion = create_assertion(private_key: RSA_PRIVATE_KEY)
 
         assert_raises(JWT::VerificationError) do
-          JWT.decode(assertion, OpenSSL::PKey::RSA.generate(2048).public_key, true, algorithm: "RS256")
+          JWT.decode(assertion, OpenSSL::PKey::RSA.generate(3072).public_key, true, algorithm: "RS256")
         end
       end
 
@@ -260,20 +249,25 @@ module ShopifyAPITest
         end
       end
 
-      def test_create_rejects_an_rsa_key_below_two_thousand_forty_eight_bits
+      def test_create_rejects_an_rsa_key_below_three_thousand_seventy_two_bits
         error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
-          create_assertion(private_key: OpenSSL::PKey::RSA.generate(1024))
+          create_assertion(private_key: OpenSSL::PKey::RSA.generate(2048))
         end
 
-        assert_match(/at least 2048 bits/, error.message)
+        assert_equal("RSA private_key is 2048 bits. Use an RSA key of at least 3072 bits.", error.message)
       end
 
-      def test_create_rejects_an_ec_key_on_a_curve_other_than_p256
-        error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
-          create_assertion(private_key: OpenSSL::PKey::EC.generate("secp384r1"))
-        end
+      def test_create_rejects_an_ec_key_on_any_curve_with_the_es256_removal_message
+        ["prime256v1", "secp384r1"].each do |curve|
+          error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+            create_assertion(private_key: OpenSSL::PKey::EC.generate(curve))
+          end
 
-        assert_match(/must use the P-256 curve/, error.message)
+          assert_equal(
+            "EC keys (ES256) are no longer supported. Use an RSA key of at least 3072 bits (RS256).",
+            error.message,
+          )
+        end
       end
 
       def test_create_rejects_an_rsa_public_key
@@ -289,7 +283,15 @@ module ShopifyAPITest
           create_assertion(private_key: ec_public_key)
         end
 
-        assert_match(/must be an EC private key, not a public key/, error.message)
+        assert_match(/EC keys \(ES256\) are no longer supported/, error.message)
+      end
+
+      def test_create_rejects_a_key_object_that_is_neither_rsa_nor_ec
+        error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+          create_assertion(private_key: OpenSSL::PKey.generate_key("ED25519"))
+        end
+
+        assert_equal("private_key must be an OpenSSL::PKey::RSA private key, got: OpenSSL::PKey::PKey", error.message)
       end
 
       def test_create_rejects_an_unsupported_key_type
@@ -313,11 +315,11 @@ module ShopifyAPITest
       # runtime check is still there.
       def test_validated_key_rejects_an_unsupported_key_type_without_echoing_the_supplied_value
         error = assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
-          ShopifyAPI::Auth::ClientAssertion.send(:validated_key_with_algorithm, { pem: "SUPER-SECRET-KEY" })
+          ShopifyAPI::Auth::ClientAssertion.send(:validated_rsa_key, { pem: "SUPER-SECRET-KEY" })
         end
 
         assert_equal(
-          "private_key must be an OpenSSL::PKey::RSA or OpenSSL::PKey::EC private key, got: Hash",
+          "private_key must be an OpenSSL::PKey::RSA private key, got: Hash",
           error.message,
         )
         refute_includes(error.message, "SECRET")
