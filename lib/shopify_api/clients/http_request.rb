@@ -19,6 +19,7 @@ module ShopifyAPI
       # auth matters most: HTTParty replays the whole request on a 401 challenge, which would replay a
       # single-use credential such as a client assertion.
       prop :suppress_inherited_http_auth, T::Boolean, default: false
+      prop :timeout, T.nilable(T.any(Integer, Float)), default: nil
 
       sig { void }
       def verify
