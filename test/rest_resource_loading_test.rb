@@ -99,6 +99,15 @@ module ShopifyAPITest
       refute_kind_of(ShopifyAPI::Errors::RestResourceNotLoadedError, error)
     end
 
+    def test_setting_up_again_does_not_leave_old_loaders_behind
+      setup_context(api_version: "2025-10")
+      loaders_before = registered_loader_count
+
+      3.times { |i| setup_context(api_version: i.even? ? "2025-07" : "2025-10") }
+
+      assert_equal(loaders_before, registered_loader_count)
+    end
+
     def test_warns_when_the_resources_folder_is_missing
       # Context only warns once per version per process, so reset the record to
       # keep this test independent of execution order.
@@ -111,6 +120,12 @@ module ShopifyAPITest
     end
 
     private
+
+    def registered_loader_count
+      count = 0
+      Zeitwerk::Registry.loaders.each { count += 1 }
+      count
+    end
 
     def setup_context(api_version:)
       @logs = StringIO.new

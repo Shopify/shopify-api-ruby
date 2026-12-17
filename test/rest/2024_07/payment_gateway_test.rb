@@ -14,7 +14,7 @@ require "webmock/minitest"
 require "shopify_api"
 require_relative "../../test_helper"
 
-class PaymentGateway202404Test < Test::Unit::TestCase
+class PaymentGateway202407Test < Test::Unit::TestCase
   def setup
     super
 

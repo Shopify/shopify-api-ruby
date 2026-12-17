@@ -3,6 +3,8 @@
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
 
+- `ShopifyAPI::Context.setup` no longer gets slower each time it is called. Every call left its REST resource loader registered, so each later call took longer.
+
 ## 16.4.2 (2026-12-17)
 
 Harden request validation:
