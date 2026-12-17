@@ -103,8 +103,6 @@ module ShopifyAPI
         # Unload any previous instances - mostly useful for tests where we need to reset the version
         @rest_resource_loader&.setup
         @rest_resource_loader&.unload
-        # Without this, every call leaves a loader behind and each later call gets slower
-        @rest_resource_loader&.unregister
 
         # No resources for the unstable version
         return if api_version == "unstable"
