@@ -3,7 +3,7 @@
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
 
-### Patch Changes
+## 16.4.2 (2026-12-17)
 
 Harden request validation:
 
@@ -13,13 +13,13 @@ Harden request validation:
 - `ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token` and `current_session_id` now lower-case the shop domain from a session token. A session stored under a mixed-case shop domain is no longer found.
 - `ShopifyAPI::Webhooks::Registry.process` now raises `ShopifyAPI::Errors::InvalidWebhookError` when a signed request body has whitespace before the opening `{`.
 
-Misc changes:
+Other changes:
 
 - Token requests no longer follow redirects: `ShopifyAPI::Auth::Oauth.validate_auth_callback`, `ShopifyAPI::Auth::TokenExchange.exchange_token` and `migrate_to_expiring_token`, and `ShopifyAPI::Auth::RefreshToken.refresh_access_token`. Admin and Storefront API requests now follow a redirect only to the scheme, host, and port the request was sent to, including when `ShopifyAPI::Context.api_host` points at a proxy. They follow only 301, 302, 303, 307, and 308 responses, up to five in a row, and not a `Location` that has a user name or password. Any other redirect raises `ShopifyAPI::Errors::HttpResponseError`, or `ShopifyAPI::Errors::RequestAccessTokenError` from `validate_auth_callback`.
 - `ShopifyAPI::Context.activate_session` now sets the active session for the current fiber instead of the whole thread, and REST resources keep `next_page_info`, `prev_page_info`, `api_call_limit`, and `retry_request_after` for the current fiber too. Code that runs in another fiber, such as an `Async` task or `Enumerator#next`, must activate the session itself or pass `session:`. Read the pagination values in the fiber that made the request.
 - REST resources now percent-encode IDs in the request path, so characters like `/`, `?`, and `#` stay part of the ID. An empty ID, `.`, or `..` raises `ShopifyAPI::Errors::InvalidHttpRequestError`.
 - Require patched `jwt` gem versions (`>= 2.10.3`, excluding `3.0.0`, `3.1.0`, `3.1.1`, and `3.1.2`) in `shopify_api.gemspec`.
-- Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
+- [#1483](https://github.com/Shopify/shopify-api-ruby/pull/1483) Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
 
 ## 16.4.1 (2026-12-07)
 - Deriving an Admin session ID now requires an Admin session token. `session_id_from_shopify_id_token` and `current_session_id` raise `ShopifyAPI::Errors::InvalidJwtTokenError` for tokens from other Shopify surfaces.
