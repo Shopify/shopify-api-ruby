@@ -25,6 +25,8 @@ module ShopifyAPI
 
         sig { params(verifiable_query: VerifiableQuery, secret: String).returns(T::Boolean) }
         def validate_signature(verifiable_query, secret)
+          return false if secret.empty?
+
           received_signature = verifiable_query.hmac
           computed_signature = compute_signature(verifiable_query.to_signable_string, secret)
           OpenSSL.secure_compare(computed_signature, T.must(received_signature))

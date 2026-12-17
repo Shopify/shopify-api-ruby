@@ -203,11 +203,19 @@ module ShopifyAPITest
           access_token: @offline_token_response[:access_token],
           scope: @offline_token_response[:scope],
         )
-        expected_cookie = ShopifyAPI::Auth::Oauth::SessionCookie.new(value: "offline_#{@shop}", expires: nil)
+        expected_cookie = ShopifyAPI::Auth::Oauth::SessionCookie.new(
+          value: ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value("offline_#{@shop}"),
+          expires: nil,
+        )
 
         got = ShopifyAPI::Auth::Oauth.validate_auth_callback(cookies: @cookies, auth_query: @auth_query)
 
         verify_oauth_complete(got: got, expected_session: expected_session, expected_cookie: expected_cookie)
+        refute_equal(expected_session.id, got[:cookie].value)
+        assert_equal(
+          expected_session.id,
+          ShopifyAPI::Utils::SessionUtils.current_session_id(nil, { got[:cookie].name => got[:cookie].value }, false),
+        )
       end
 
       def test_validate_auth_callback_offline_embedded
@@ -249,7 +257,7 @@ module ShopifyAPITest
           refresh_token_expires: @stubbed_time_now + @expiring_offline_token_response[:refresh_token_expires_in].to_i,
         )
         expected_cookie = ShopifyAPI::Auth::Oauth::SessionCookie.new(
-          value: "offline_#{@shop}",
+          value: ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value("offline_#{@shop}"),
           expires: expected_session.expires,
         )
 
@@ -274,8 +282,10 @@ module ShopifyAPITest
           expires: @stubbed_time_now + @online_token_response[:expires_in].to_i,
           associated_user: @expected_associated_user,
         )
-        expected_cookie = ShopifyAPI::Auth::Oauth::SessionCookie.new(value: expected_session.id,
-          expires: expected_session.expires)
+        expected_cookie = ShopifyAPI::Auth::Oauth::SessionCookie.new(
+          value: ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value(expected_session.id),
+          expires: expected_session.expires,
+        )
 
         got = Time.stub(:now, @stubbed_time_now) do
           ShopifyAPI::Auth::Oauth.validate_auth_callback(cookies: @cookies, auth_query: @auth_query)
@@ -349,6 +359,47 @@ module ShopifyAPITest
             auth_query: @auth_query,
           )
         end
+      end
+
+      def test_validate_auth_callback_rejects_untrusted_shops
+        shop = "untrusted-shop.example"
+        hmac = OpenSSL::HMAC.hexdigest(
+          OpenSSL::Digest.new("sha256"),
+          ShopifyAPI::Context.api_secret_key,
+          URI.encode_www_form({
+            code: @callback_code,
+            host: ShopifyAPI::Context.host_name,
+            shop: shop,
+            state: @callback_state,
+            timestamp: @callback_timestamp,
+          }),
+        )
+        auth_query = ShopifyAPI::Auth::Oauth::AuthQuery.new(
+          code: @callback_code,
+          shop: shop,
+          timestamp: @callback_timestamp,
+          host: ShopifyAPI::Context.host_name,
+          state: @callback_state,
+          hmac: hmac,
+        )
+
+        assert_raises(ShopifyAPI::Errors::InvalidShopError) do
+          ShopifyAPI::Auth::Oauth.validate_auth_callback(cookies: @cookies, auth_query: auth_query)
+        end
+        assert_not_requested(:post, "https://#{shop}/admin/oauth/access_token")
+      end
+
+      def test_validate_auth_callback_does_not_follow_redirects
+        redirect_url = "https://other-shop.myshopify.com/admin/oauth/access_token"
+        stub_request(:post, "https://#{@shop}/admin/oauth/access_token")
+          .to_return(status: 307, headers: { "Location" => redirect_url })
+        stub_request(:any, redirect_url).to_return(body: @offline_token_response.to_json)
+
+        assert_raises(ShopifyAPI::Errors::RequestAccessTokenError) do
+          ShopifyAPI::Auth::Oauth.validate_auth_callback(cookies: @cookies, auth_query: @auth_query)
+        end
+
+        assert_not_requested(:any, redirect_url)
       end
 
       def test_validate_auth_callback_bad_http_response

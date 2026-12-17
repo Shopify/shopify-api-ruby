@@ -6,6 +6,8 @@ module ShopifyAPI
     class SessionUtils
       extend T::Sig
 
+      SESSION_COOKIE_SIGNATURE_DELIMITER = "--"
+
       class << self
         extend T::Sig
 
@@ -26,13 +28,13 @@ module ShopifyAPI
               raise Errors::CookieNotFoundError, "JWT token or Session cookie not found for app" unless
                 cookies && cookies[Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME]
 
-              cookie_session_id(cookies)
+              verified_cookie_session_id(cookies)
             end
           else
             raise Errors::CookieNotFoundError, "Session cookie not found for app" unless
               cookies && cookies[Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME]
 
-            cookie_session_id(cookies)
+            verified_cookie_session_id(cookies)
           end
         end
 
@@ -65,12 +67,57 @@ module ShopifyAPI
           "offline_#{shop}"
         end
 
+        # The value to store in the session cookie: the session ID followed by a signature made with the app's API
+        # secret. Session IDs are built from the shop domain, so the ID alone can be guessed.
+        sig { params(session_id: String).returns(String) }
+        def signed_session_cookie_value(session_id)
+          signature = session_cookie_signature(session_id, Context.api_secret_key)
+          raise Errors::ContextNotSetupError, "Cannot sign a session cookie without an API secret key" unless signature
+
+          "#{session_id}#{SESSION_COOKIE_SIGNATURE_DELIMITER}#{signature}"
+        end
+
+        # Returns the session ID from the session cookie, or nil when the cookie is missing or was not signed by this
+        # app.
         sig { params(cookies: T::Hash[String, String]).returns(T.nilable(String)) }
         def cookie_session_id(cookies)
-          cookies[Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME]
+          value = cookies[Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME]
+          return unless value.is_a?(String)
+          return if Context.api_secret_key.empty?
+
+          session_id, delimiter, signature = value.rpartition(SESSION_COOKIE_SIGNATURE_DELIMITER)
+          return if delimiter.empty? || session_id.empty?
+
+          signed_by_app = [Context.api_secret_key, Context.old_api_secret_key].any? do |secret|
+            expected = session_cookie_signature(session_id, secret)
+            !expected.nil? && OpenSSL.secure_compare(expected, signature)
+          end
+
+          session_id if signed_by_app
         end
 
         private
+
+        sig { params(cookies: T::Hash[String, String]).returns(String) }
+        def verified_cookie_session_id(cookies)
+          session_id = cookie_session_id(cookies)
+          raise Errors::CookieNotFoundError, "Session cookie has no valid signature" unless session_id
+
+          session_id
+        end
+
+        # The cookie name is part of the signed text so that this signature cannot be confused with the other things
+        # the API secret signs: session tokens, OAuth callbacks and webhooks.
+        sig { params(session_id: String, secret: T.nilable(String)).returns(T.nilable(String)) }
+        def session_cookie_signature(session_id, secret)
+          return if secret.nil? || secret.empty?
+
+          OpenSSL::HMAC.hexdigest(
+            OpenSSL::Digest.new("sha256"),
+            secret,
+            "#{Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME}:#{session_id}",
+          )
+        end
 
         # Session tokens from checkout and customer account extensions are signed with the same secret, so only an
         # Admin token's claims may select an Admin session: an https shop origin as the destination, issued by that
@@ -82,7 +129,8 @@ module ShopifyAPI
             raise Errors::InvalidJwtTokenError, "Session token is not an Admin session token"
           end
 
-          shop
+          # Token exchange stores the session under the lower-case shop.
+          shop.downcase
         end
       end
     end

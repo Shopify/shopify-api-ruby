@@ -25,9 +25,10 @@ module ShopifyAPI
         payload_hash = begin
           decode_token(token, Context.api_secret_key)
         rescue ShopifyAPI::Errors::InvalidJwtTokenError
-          raise unless Context.old_api_secret_key
+          old_secret = Context.old_api_secret_key
+          raise if old_secret.nil? || old_secret.empty?
 
-          decode_token(token, T.must(Context.old_api_secret_key))
+          decode_token(token, old_secret)
         end
 
         @iss = T.let(payload_hash["iss"], String)
@@ -75,6 +76,11 @@ module ShopifyAPI
 
       sig { params(token: String, api_secret_key: String).returns(T::Hash[String, T.untyped]) }
       def decode_token(token, api_secret_key)
+        if api_secret_key.empty?
+          raise ShopifyAPI::Errors::InvalidJwtTokenError,
+            "Error decoding session token: API secret key cannot be empty"
+        end
+
         JWT.decode(token, api_secret_key, true, leeway: JWT_LEEWAY, algorithm: "HS256")[0]
       rescue JWT::DecodeError => err
         raise ShopifyAPI::Errors::InvalidJwtTokenError, "Error decoding session token: #{err.message}"
