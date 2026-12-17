@@ -2,6 +2,23 @@
 
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
+
+### Patch Changes
+
+Harden request validation:
+
+- An empty API secret key is no longer used to verify anything. `ShopifyAPI::Auth::JwtPayload` raises `ShopifyAPI::Errors::InvalidJwtTokenError` instead of verifying a token with an empty primary or old API secret key. `ShopifyAPI::Utils::HmacValidator.validate` returns `false`, so `ShopifyAPI::Webhooks::Registry.process` and `ShopifyAPI::Auth::Oauth.validate_auth_callback` reject the request. `ShopifyAPI::Context.setup` reads an empty `old_api_secret_key` (`""`) as `nil`.
+- `ShopifyAPI::Auth::TokenExchange.exchange_token` now validates the session token's `dest` host, and `ShopifyAPI::Auth::Oauth.validate_auth_callback` the callback `shop`, with `ShopifyAPI::Utils::ShopValidator.sanitize!`. Both raise `ShopifyAPI::Errors::InvalidShopError` for untrusted domains.
+- `ShopifyAPI::Auth::Oauth.validate_auth_callback` now returns a signed session cookie value, and `current_session_id` raises `ShopifyAPI::Errors::CookieNotFoundError` unless the cookie carries that signature. No cookie is accepted while `api_secret_key` is empty. Session cookies set before upgrading stop working, so non-embedded apps send those users through OAuth again. If your app sets the cookie value itself, build it with `ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value`. During a rolling deploy, servers on the old version and servers on this version don't accept each other's session cookies.
+- `ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token` and `current_session_id` now lower-case the shop domain from a session token. A session stored under a mixed-case shop domain is no longer found.
+- `ShopifyAPI::Webhooks::Registry.process` now raises `ShopifyAPI::Errors::InvalidWebhookError` when a signed request body has whitespace before the opening `{`.
+
+Misc changes:
+
+- Token requests no longer follow redirects: `ShopifyAPI::Auth::Oauth.validate_auth_callback`, `ShopifyAPI::Auth::TokenExchange.exchange_token` and `migrate_to_expiring_token`, and `ShopifyAPI::Auth::RefreshToken.refresh_access_token`. Admin and Storefront API requests now follow a redirect only to the scheme, host, and port the request was sent to, including when `ShopifyAPI::Context.api_host` points at a proxy. They follow only 301, 302, 303, 307, and 308 responses, up to five in a row, and not a `Location` that has a user name or password. Any other redirect raises `ShopifyAPI::Errors::HttpResponseError`, or `ShopifyAPI::Errors::RequestAccessTokenError` from `validate_auth_callback`.
+- `ShopifyAPI::Context.activate_session` now sets the active session for the current fiber instead of the whole thread, and REST resources keep `next_page_info`, `prev_page_info`, `api_call_limit`, and `retry_request_after` for the current fiber too. Code that runs in another fiber, such as an `Async` task or `Enumerator#next`, must activate the session itself or pass `session:`. Read the pagination values in the fiber that made the request.
+- REST resources now percent-encode IDs in the request path, so characters like `/`, `?`, and `#` stay part of the ID. An empty ID, `.`, or `..` raises `ShopifyAPI::Errors::InvalidHttpRequestError`.
+- Require patched `jwt` gem versions (`>= 2.10.3`, excluding `3.0.0`, `3.1.0`, `3.1.1`, and `3.1.2`) in `shopify_api.gemspec`.
 - Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
 
 ## 16.4.1 (2026-12-07)

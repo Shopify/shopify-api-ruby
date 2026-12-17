@@ -18,7 +18,6 @@ module ShopifyAPI
     @logger = T.let(::Logger.new($stdout), T.untyped)
     @log_level = T.let(:info, Symbol)
     @notified_missing_resources_folder = T.let({}, T::Hash[String, T::Boolean])
-    @active_session = T.let(Concurrent::ThreadLocalVar.new { nil }, T.nilable(Concurrent::ThreadLocalVar))
     @user_agent_prefix = T.let(nil, T.nilable(String))
     @old_api_secret_key = T.let(nil, T.nilable(String))
     @response_as_struct = T.let(false, T.nilable(T::Boolean))
@@ -86,7 +85,7 @@ module ShopifyAPI
         @logger = logger
         @private_shop = private_shop
         @user_agent_prefix = user_agent_prefix
-        @old_api_secret_key = old_api_secret_key
+        @old_api_secret_key = old_api_secret_key&.empty? ? nil : old_api_secret_key
         @response_as_struct = response_as_struct
         @rest_disabled = rest_disabled
         @expiring_offline_access_tokens = T.must(expiring_offline_access_tokens)
@@ -171,17 +170,18 @@ module ShopifyAPI
 
       sig { returns(T.nilable(Auth::Session)) }
       def active_session
-        @active_session&.value
+        # Thread#[] is fiber-local, so fibers that share a thread each keep their own active session.
+        Thread.current[:shopify_api_active_session]
       end
 
       sig { params(session: T.nilable(Auth::Session)).void }
       def activate_session(session)
-        T.must(@active_session).value = session
+        Thread.current[:shopify_api_active_session] = session
       end
 
       sig { void }
       def deactivate_session
-        T.must(@active_session).value = nil
+        Thread.current[:shopify_api_active_session] = nil
       end
 
       sig { returns(String) }

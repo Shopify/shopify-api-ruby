@@ -91,6 +91,33 @@ module ShopifyAPITest
       threads.each(&:join)
     end
 
+    def test_active_session_is_fiber_safe
+      session1 = ShopifyAPI::Auth::Session.new(shop: "test-shop1.myshopify.com", access_token: "token1")
+      session2 = ShopifyAPI::Auth::Session.new(shop: "test-shop2.myshopify.com", access_token: "token2")
+
+      fibers = [session1, session2].map do |session|
+        T.unsafe(Fiber).new do
+          ShopifyAPI::Context.activate_session(session)
+          Fiber.yield
+          ShopifyAPI::Context.active_session
+        end
+      end
+
+      fibers.each(&:resume)
+
+      assert_equal([session1, session2], fibers.map(&:resume))
+    end
+
+    def test_active_session_is_not_inherited_by_a_new_fiber
+      ShopifyAPI::Context.activate_session(
+        ShopifyAPI::Auth::Session.new(shop: "test-shop1.myshopify.com", access_token: "token1"),
+      )
+
+      assert_nil(T.unsafe(Fiber).new { ShopifyAPI::Context.active_session }.resume)
+    ensure
+      ShopifyAPI::Context.deactivate_session
+    end
+
     def test_active_session_defaults_to_nil
       clear_context
       assert_nil(ShopifyAPI::Context.active_session)
@@ -222,6 +249,18 @@ module ShopifyAPITest
         expiring_offline_access_tokens: true,
       )
       assert(ShopifyAPI::Context.expiring_offline_access_tokens)
+    end
+
+    def test_empty_old_api_secret_key_is_normalized_to_nil
+      ShopifyAPI::Context.setup(
+        api_key: "test-key",
+        api_secret_key: "test-secret-key",
+        api_version: "2023-01",
+        is_private: true,
+        is_embedded: false,
+        old_api_secret_key: "",
+      )
+      assert_nil(ShopifyAPI::Context.old_api_secret_key)
     end
 
     def teardown

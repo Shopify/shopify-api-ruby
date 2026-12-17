@@ -313,10 +313,35 @@ module ShopifyAPITest
         end
       end
 
+      def test_process_rejects_webhook_when_api_secret_key_is_empty
+        modify_context(api_secret_key: "", old_api_secret_key: nil)
+        handler_called = false
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) { handler_called = true })
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: "products/create",
+          delivery_method: :http,
+          path: "webhooks",
+          handler: handler,
+        )
+
+        body = '{"id":1}'
+        forged_hmac = Base64.strict_encode64(OpenSSL::HMAC.digest(OpenSSL::Digest.new("sha256"), "", body))
+        headers = {
+          "x-shopify-topic" => "products/create",
+          "x-shopify-hmac-sha256" => forged_hmac,
+          "x-shopify-shop-domain" => "shop.myshopify.com",
+        }
+
+        assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
+          ShopifyAPI::Webhooks::Registry.process(ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: headers))
+        end
+        refute(handler_called)
+      end
+
       def test_process_requires_a_json_object_body
         ShopifyAPI::Utils::HmacValidator.stubs(:validate).returns(true)
 
-        ["[]", '"text"', "{"].each do |body|
+        ["[]", '"text"', "{", ' {"id":1}', "\n{\"id\":1}"].each do |body|
           request = ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: @headers)
           error = assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
             ShopifyAPI::Webhooks::Registry.process(request)

@@ -79,6 +79,20 @@ module ShopifyAPITest
         end
       end
 
+      def test_session_id_from_shopify_id_token_lower_cases_the_shop
+        payload = @jwt_payload.merge(iss: "https://Test-Shop.myshopify.io/admin", dest: "https://Test-Shop.myshopify.io")
+        token = JWT.encode(payload, ShopifyAPI::Context.api_secret_key, "HS256")
+
+        assert_equal(
+          @expected_offline_session_id,
+          ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token(id_token: token, online: false),
+        )
+        assert_equal(
+          @expected_online_session_id,
+          ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token(id_token: token, online: true),
+        )
+      end
+
       def test_session_id_from_shopify_id_token_raises_missing_jwt_token_error
         [
           nil,
@@ -110,12 +124,75 @@ module ShopifyAPITest
       def test_non_embedded_app_current_session_id_returns_id_from_cookie
         ShopifyAPI::Context.stubs(:embedded?).returns(false)
         expected_session_id = "cookie_value"
-        cookies = { ShopifyAPI::Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME => expected_session_id }
+        cookies = {
+          ShopifyAPI::Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME =>
+            ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value(expected_session_id),
+        }
 
         assert_equal(
           expected_session_id,
           ShopifyAPI::Utils::SessionUtils.current_session_id(nil, cookies, true),
         )
+      end
+
+      def test_signed_session_cookie_value_appends_signature_to_session_id
+        assert_equal(
+          "#{@expected_offline_session_id}--#{session_cookie_signature(@expected_offline_session_id)}",
+          ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value(@expected_offline_session_id),
+        )
+      end
+
+      def test_current_session_id_rejects_session_cookie_without_valid_signature
+        [
+          @expected_offline_session_id,
+          "#{@expected_offline_session_id}--",
+          "#{@expected_offline_session_id}--#{session_cookie_signature(@expected_offline_session_id, "OTHER_SECRET")}",
+          "#{@expected_offline_session_id}--#{session_cookie_signature("offline_other-shop.myshopify.io")}",
+          "--#{session_cookie_signature("")}",
+        ].each do |forged_value|
+          cookies = { ShopifyAPI::Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME => forged_value }
+
+          [true, false].each do |embedded|
+            ShopifyAPI::Context.stubs(:embedded?).returns(embedded)
+
+            error = assert_raises(ShopifyAPI::Errors::CookieNotFoundError, "#{forged_value} - embedded: #{embedded}") do
+              ShopifyAPI::Utils::SessionUtils.current_session_id(nil, cookies, false)
+            end
+            assert_equal("Session cookie has no valid signature", error.message)
+          end
+        end
+      end
+
+      def test_current_session_id_returns_id_from_cookie_signed_with_old_api_secret_key
+        cookies = {
+          ShopifyAPI::Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME =>
+            ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value(@expected_offline_session_id),
+        }
+        modify_context(api_secret_key: "NEW_API_SECRET_KEY", old_api_secret_key: "API_SECRET_KEY")
+
+        assert_equal(
+          @expected_offline_session_id,
+          ShopifyAPI::Utils::SessionUtils.current_session_id(nil, cookies, false),
+        )
+      end
+
+      def test_current_session_id_rejects_cookie_signed_with_old_api_secret_key_when_api_secret_key_is_empty
+        modify_context(is_embedded: false, api_secret_key: "OLD_API_SECRET_KEY")
+        cookie_value = ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value("session-id")
+        ShopifyAPI::Context.stubs(:api_secret_key).returns("")
+        ShopifyAPI::Context.stubs(:old_api_secret_key).returns("OLD_API_SECRET_KEY")
+
+        assert_nil(ShopifyAPI::Utils::SessionUtils.cookie_session_id(
+          { ShopifyAPI::Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME => cookie_value },
+        ))
+      end
+
+      def test_cookie_session_id_returns_a_session_id_that_contains_the_signature_delimiter
+        cookie_value = ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value("session--id")
+
+        assert_equal("session--id", ShopifyAPI::Utils::SessionUtils.cookie_session_id(
+          { ShopifyAPI::Auth::Oauth::SessionCookie::SESSION_COOKIE_NAME => cookie_value },
+        ))
       end
 
       def test_embedded_app_current_session_id_raises_cookie_not_found_error
@@ -200,6 +277,12 @@ module ShopifyAPITest
           @expected_online_session_id,
           ShopifyAPI::Utils::SessionUtils.current_session_id(@auth_header, cookies, true),
         )
+      end
+
+      private
+
+      def session_cookie_signature(session_id, secret = ShopifyAPI::Context.api_secret_key)
+        OpenSSL::HMAC.hexdigest(OpenSSL::Digest.new("sha256"), secret, "shopify_app_session:#{session_id}")
       end
     end
   end
