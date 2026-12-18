@@ -17,6 +17,7 @@ module ShopifyAPI
       RSA_ALGORITHM = "RS256"
       EC_ALGORITHM = "ES256"
       MIN_RSA_KEY_BITS = 2048
+      RECOMMENDED_MIN_RSA_KEY_BITS = 3072
       # The parameter set that each ML-DSA object identifier (NIST CSOR) names in a key's SubjectPublicKeyInfo
       # (RFC 9881). Shopify verifies only ML-DSA-65, so the other two are known only to refuse them clearly.
       ML_DSA_PARAMETER_SETS = T.let(
@@ -32,6 +33,9 @@ module ShopifyAPI
       SUPPORTED_EC_CURVES = T.let(["prime256v1", "secp256r1"].freeze, T::Array[String])
       PERMANENT_SHOP_DOMAIN = /\A[a-z0-9][a-z0-9_-]*\.myshopify\.com\z/
       MYSHOPIFY_DOMAIN = "myshopify.com"
+
+      @deprecated_key_warnings_mutex = T.let(Mutex.new, Mutex)
+      @warned_deprecated_keys = T.let({}, T::Hash[Symbol, T::Boolean])
 
       class << self
         extend T::Sig
@@ -56,8 +60,8 @@ module ShopifyAPI
           audience: nil
         )
           audience = audience.nil? ? audience_for(shop) : validated_audience(audience)
-          # The only value read from `ShopifyAPI::Context`, and only when the caller omits it. The server
-          # requires `iss` and `sub` to equal the `client_id` the request posts, which is `Context.api_key`.
+          # Read `Context.api_key` only when the caller omits `client_id`. The server requires `iss` and
+          # `sub` to equal the `client_id` the request posts, which is `Context.api_key`.
           client_id = Context.api_key if client_id.nil?
           client_id = validated_value(client_id, "client_id")
           kid = validated_kid(kid)
@@ -74,11 +78,13 @@ module ShopifyAPI
             "jti" => SecureRandom.uuid,
           }
 
-          if algorithm == ML_DSA_65_ALGORITHM
+          assertion = if algorithm == ML_DSA_65_ALGORITHM
             sign_with_ml_dsa_65(claims, kid, private_key)
           else
             JWT.encode(claims, private_key, algorithm, { "kid" => kid, "typ" => "JWT" })
           end
+          warn_if_deprecated_key(private_key)
+          assertion
         end
 
         private
@@ -231,6 +237,52 @@ module ShopifyAPI
         sig { params(value: String).returns(String) }
         def base64url(value)
           Base64.urlsafe_encode64(value, padding: false)
+        end
+
+        sig { params(private_key: OpenSSL::PKey::PKey).void }
+        def warn_if_deprecated_key(private_key)
+          case private_key
+          when OpenSSL::PKey::EC
+            warn_deprecated_key_once(
+              :es256,
+              "Signing client assertions with ES256 (EC P-256) keys is deprecated. " \
+                "Shopify no longer accepts new ES256 client assertion keys. " \
+                "Rotate to an ML-DSA-65 key or an RSA key of at least #{RECOMMENDED_MIN_RSA_KEY_BITS} bits.",
+            )
+          when OpenSSL::PKey::RSA
+            key_bits = private_key.n.num_bits
+            return if key_bits >= RECOMMENDED_MIN_RSA_KEY_BITS
+
+            warn_deprecated_key_once(
+              :rsa_under_3072,
+              "Signing client assertions with an RSA key under #{RECOMMENDED_MIN_RSA_KEY_BITS} bits " \
+                "(got #{key_bits} bits) is deprecated. " \
+                "Shopify no longer accepts new RSA client assertion keys under #{RECOMMENDED_MIN_RSA_KEY_BITS} bits. " \
+                "Rotate to an ML-DSA-65 key or an RSA key of at least #{RECOMMENDED_MIN_RSA_KEY_BITS} bits.",
+            )
+          end
+        end
+
+        sig { params(key_kind: Symbol, message: String).void }
+        def warn_deprecated_key_once(key_kind, message)
+          should_warn = @deprecated_key_warnings_mutex.synchronize do
+            if @warned_deprecated_keys[key_kind]
+              false
+            else
+              @warned_deprecated_keys[key_kind] = true
+              true
+            end
+          end
+          return unless should_warn
+
+          ShopifyAPI::Logger.warn(message)
+        end
+
+        sig { void }
+        def reset_deprecated_key_warnings!
+          @deprecated_key_warnings_mutex.synchronize do
+            @warned_deprecated_keys.clear
+          end
         end
       end
     end

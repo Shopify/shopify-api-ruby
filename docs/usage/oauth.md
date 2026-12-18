@@ -368,16 +368,16 @@ secret.
 #### Creating an assertion
 
 [`ShopifyAPI::Auth::ClientAssertion.create`](https://github.com/Shopify/shopify-api-ruby/blob/main/lib/shopify_api/auth/client_assertion.rb)
-is an optional helper that signs an assertion with a key your app already holds in memory. It modifies
-nothing, needs no client secret, and the only value it reads from `ShopifyAPI::Context` is `api_key`, as the
-default for `client_id`.
+is an optional helper that signs an assertion with a key your app already holds in memory. It needs no
+client secret, reads `ShopifyAPI::Context.api_key` only as the default for `client_id`, and logs a
+one-time deprecation warning through `ShopifyAPI::Logger` when signing with a deprecated key.
 
 | Parameter | Type | Required? | Default Value | Notes |
 | --------- | ---- | :-------: | :-----------: | ----- |
 | `shop` | `String` | Yes | - | The shop's permanent `{shop}.myshopify.com` domain, which becomes the assertion's `aud`. Only case and surrounding whitespace are normalized; a bare shop handle, a full URL, an `admin.shopify.com/store/{shop}` URL, and anything that is not a `myshopify.com` domain are all rejected. Not used when `audience` is supplied. |
 | `client_id` | `String` | No | `ShopifyAPI::Context.api_key` | Your app's client ID. Becomes both `iss` and `sub`, which Shopify requires to match the `client_id` the token request sends — so the default is normally the right value. |
 | `kid` | `String` | Yes | - | The key ID of the registered public key. Surrounding whitespace is trimmed, and a `kid` longer than 255 characters is rejected, since Shopify cannot store one. |
-| `private_key` | `OpenSSL::PKey::PKey` | Yes | - | An ML-DSA-65 private key (`ML-DSA-65`), an `OpenSSL::PKey::RSA` private key of at least 2048 bits (`RS256`), or an `OpenSSL::PKey::EC` P-256 private key (`ES256`). Use ML-DSA-65 (or RSA of at least 3072 bits) for new keys; see [Signing keys](#signing-keys). Other ML-DSA parameter sets, smaller RSA keys, other EC curves, public keys and anything else are rejected. |
+| `private_key` | `OpenSSL::PKey::PKey` | Yes | - | An ML-DSA-65 private key (`ML-DSA-65`), an `OpenSSL::PKey::RSA` private key of at least 2048 bits (`RS256`), or an `OpenSSL::PKey::EC` P-256 private key (`ES256`). Signing with `ES256` or an RSA key under 3072 bits is deprecated and logs a warning once per process; use `ML-DSA-65` or an RSA key of at least 3072 bits for new keys (see [Signing keys](#signing-keys)). Other ML-DSA parameter sets, smaller RSA keys, other EC curves, public keys, and anything else are rejected. |
 | `lifetime_seconds` | `Integer` | No | `60` | Must be between 1 and 300. Out-of-range values are rejected, not clamped. |
 | `audience` | `String` | No | `nil` | Sets the `aud` claim directly and skips all `shop` validation. For development environments only, where the shop's permanent domain is not a `myshopify.com` domain; you are responsible for the value. |
 
@@ -425,6 +425,13 @@ verification. On the assertion path it is never read, never sent, and never used
 | --- | --------- | ---------- |
 | ML-DSA-65 private key | `ML-DSA-65` | New keys. ML-DSA-65 is a post-quantum signature algorithm. It needs a Ruby whose `openssl` links OpenSSL 3.5 or later. |
 | RSA private key of 3072 bits or more | `RS256` | New keys, when your Ruby's OpenSSL is older than 3.5. |
+
+> [!NOTE]
+> Shopify no longer accepts new `ES256` (EC P-256) keys or new RSA keys shorter than 3072 bits for
+> client assertions, while existing registered keys continue to work. `ClientAssertion.create` still
+> signs with `ES256` and 2048-to-3071-bit RSA keys, and logs a deprecation warning once per process
+> (per deprecated key type) through `ShopifyAPI::Logger.warn`. Rotate existing deprecated keys to an
+> `ML-DSA-65` key or an RSA key of at least 3072 bits.
 
 Check the OpenSSL that your Ruby uses with `ruby -ropenssl -e 'puts OpenSSL::OPENSSL_LIBRARY_VERSION'`. An
 older OpenSSL cannot load an ML-DSA key, so `OpenSSL::PKey.read` raises before the helper sees the key.
