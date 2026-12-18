@@ -9,6 +9,8 @@ module ShopifyAPITest
       # Generated once per process: key generation is slow, and every assertion here is verified against the
       # matching public key, so which key is generated does not change any expected value.
       RSA_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(2048)
+      RSA_BELOW_3072_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(3071)
+      RSA_3072_PRIVATE_KEY = OpenSSL::PKey::RSA.generate(3072)
       EC_PRIVATE_KEY = OpenSSL::PKey::EC.generate("prime256v1")
       FIXED_TIME = Time.at(1_760_000_000)
       # OpenSSL 3.5 is the first version that has ML-DSA. On an older OpenSSL no ML-DSA key can exist, so the tests
@@ -25,11 +27,17 @@ module ShopifyAPITest
 
       def setup
         super()
+        reset_deprecated_key_warnings!
 
         @shop = "test-shop.myshopify.com"
         @client_id = "test-client-id"
         @kid = "test-key-2026-10"
         @audience = "https://test-shop.myshopify.com/admin/oauth/access_token"
+      end
+
+      def teardown
+        reset_deprecated_key_warnings!
+        super()
       end
 
       def test_create_with_rsa_key_returns_assertion_verifiable_by_the_matching_public_key
@@ -435,10 +443,220 @@ module ShopifyAPITest
         assert_equal(@client_id, claims["iss"])
       end
 
+      def test_create_with_ec_p256_key_warns_and_returns_a_valid_signed_jwt
+        assertion = T.let(nil, T.nilable(String))
+        log = capture_warnings do
+          assertion = create_assertion(private_key: EC_PRIVATE_KEY)
+        end
+
+        claims, header = JWT.decode(T.must(assertion), ec_public_key, true, algorithm: "ES256")
+
+        assert_equal("ES256", header["alg"])
+        assert_equal(@kid, header["kid"])
+        assert_equal("JWT", header["typ"])
+        assert_equal(@client_id, claims["iss"])
+        assert_equal(@audience, claims["aud"])
+        assert_includes(
+          log,
+          "[ ShopifyAPI | WARN ] Signing client assertions with ES256 (EC P-256) keys is deprecated.",
+        )
+        assert_includes(log, "Shopify no longer accepts new ES256 client assertion keys.")
+        assert_includes(log, "Rotate to an ML-DSA-65 key or an RSA key of at least 3072 bits.")
+        refute_includes(log, T.must(assertion))
+      end
+
+      def test_create_with_rsa_2048_key_warns_and_returns_a_valid_signed_jwt
+        assertion = T.let(nil, T.nilable(String))
+        log = capture_warnings do
+          assertion = create_assertion(private_key: RSA_PRIVATE_KEY)
+        end
+
+        claims, header = JWT.decode(T.must(assertion), RSA_PRIVATE_KEY.public_key, true, algorithm: "RS256")
+
+        assert_equal("RS256", header["alg"])
+        assert_equal(@kid, header["kid"])
+        assert_equal("JWT", header["typ"])
+        assert_equal(@client_id, claims["iss"])
+        assert_equal(@audience, claims["aud"])
+        assert_includes(
+          log,
+          "[ ShopifyAPI | WARN ] Signing client assertions with an RSA key under 3072 bits " \
+            "(got 2048 bits) is deprecated.",
+        )
+        assert_includes(log, "Shopify no longer accepts new RSA client assertion keys under 3072 bits.")
+        assert_includes(log, "Rotate to an ML-DSA-65 key or an RSA key of at least 3072 bits.")
+        refute_includes(log, T.must(assertion))
+      end
+
+      def test_create_with_rsa_key_between_2048_and_3071_bits_warns_and_returns_a_valid_signed_jwt
+        bit_length = RSA_BELOW_3072_PRIVATE_KEY.n.num_bits
+        assert_operator(bit_length, :>=, 2048)
+        assert_operator(bit_length, :<, 3072)
+
+        assertion = T.let(nil, T.nilable(String))
+        log = capture_warnings do
+          assertion = create_assertion(private_key: RSA_BELOW_3072_PRIVATE_KEY)
+        end
+
+        claims, header = JWT.decode(
+          T.must(assertion),
+          RSA_BELOW_3072_PRIVATE_KEY.public_key,
+          true,
+          algorithm: "RS256",
+        )
+
+        assert_equal("RS256", header["alg"])
+        assert_equal(@kid, header["kid"])
+        assert_equal(@client_id, claims["iss"])
+        assert_equal(@audience, claims["aud"])
+        assert_includes(
+          log,
+          "[ ShopifyAPI | WARN ] Signing client assertions with an RSA key under 3072 bits " \
+            "(got #{bit_length} bits) is deprecated.",
+        )
+      end
+
+      def test_create_with_rsa_3072_key_does_not_warn_and_returns_a_valid_signed_jwt
+        assertion = T.let(nil, T.nilable(String))
+        log = capture_warnings do
+          assertion = create_assertion(private_key: RSA_3072_PRIVATE_KEY)
+        end
+
+        claims, header = JWT.decode(T.must(assertion), RSA_3072_PRIVATE_KEY.public_key, true, algorithm: "RS256")
+
+        assert_equal("RS256", header["alg"])
+        assert_equal(@kid, header["kid"])
+        assert_equal("JWT", header["typ"])
+        assert_equal(@client_id, claims["iss"])
+        assert_equal(@client_id, claims["sub"])
+        assert_equal(@audience, claims["aud"])
+        assert_empty(log)
+      end
+
+      def test_create_with_ml_dsa_65_key_does_not_warn_and_returns_a_valid_signed_jwt
+        private_key = ml_dsa_private_key("ML-DSA-65")
+        assertion = T.let(nil, T.nilable(String))
+        log = capture_warnings do
+          assertion = create_assertion(private_key:)
+        end
+
+        public_key = OpenSSL::PKey.read(private_key.public_to_pem)
+        claims, header = JWT.decode(T.must(assertion), nil, false)
+
+        assert(verify_ml_dsa_65(T.must(assertion), public_key))
+        assert_equal("ML-DSA-65", header["alg"])
+        assert_equal(@kid, header["kid"])
+        assert_equal("JWT", header["typ"])
+        assert_equal(@client_id, claims["iss"])
+        assert_equal(@client_id, claims["sub"])
+        assert_equal(@audience, claims["aud"])
+        assert_empty(log)
+      end
+
+      def test_create_emits_each_deprecated_key_warning_only_once_per_process
+        log = capture_warnings do
+          3.times { create_assertion(private_key: EC_PRIVATE_KEY) }
+          3.times { create_assertion(private_key: RSA_PRIVATE_KEY) }
+          create_assertion(private_key: RSA_BELOW_3072_PRIVATE_KEY)
+        end
+
+        assert_equal(1, log.scan("Signing client assertions with ES256 (EC P-256) keys is deprecated.").length)
+        assert_equal(
+          1,
+          log.scan("Signing client assertions with an RSA key under 3072 bits").length,
+        )
+      end
+
+      def test_create_emits_deprecated_key_warning_only_once_across_concurrent_threads
+        thread_count = 8
+        ready = Queue.new
+        start = Queue.new
+
+        assertions = T.let([], T::Array[String])
+        log = capture_warnings do
+          threads = thread_count.times.map do
+            Thread.new do
+              ready << true
+              start.pop
+              create_assertion(private_key: EC_PRIVATE_KEY)
+            end
+          end
+
+          thread_count.times { ready.pop }
+          thread_count.times { start << true }
+          assertions = threads.map(&:value)
+        end
+
+        assert_equal(thread_count, assertions.length)
+        assertions.each do |assertion|
+          _claims, header = JWT.decode(assertion, ec_public_key, true, algorithm: "ES256")
+          assert_equal("ES256", header["alg"])
+        end
+        assert_equal(1, log.scan("Signing client assertions with ES256 (EC P-256) keys is deprecated.").length)
+      end
+
+      def test_create_deprecation_warning_follows_log_level
+        log = capture_warnings(log_level: :error) do
+          create_assertion(private_key: EC_PRIVATE_KEY)
+          create_assertion(private_key: RSA_PRIVATE_KEY)
+        end
+
+        assert_empty(log)
+      end
+
+      def test_create_does_not_warn_or_consume_guard_when_validation_fails
+        rejected_log = capture_warnings do
+          assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+            create_assertion(private_key: OpenSSL::PKey::RSA.generate(1024))
+          end
+          assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+            create_assertion(private_key: OpenSSL::PKey::EC.generate("secp384r1"))
+          end
+          assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+            create_assertion(shop: "not-a-shop", private_key: EC_PRIVATE_KEY)
+          end
+          assert_raises(ShopifyAPI::Errors::InvalidClientAssertionError) do
+            create_assertion(shop: "not-a-shop", private_key: RSA_PRIVATE_KEY)
+          end
+        end
+
+        assert_empty(rejected_log)
+
+        valid_log = capture_warnings do
+          create_assertion(private_key: EC_PRIVATE_KEY)
+          create_assertion(private_key: RSA_PRIVATE_KEY)
+        end
+
+        assert_equal(1, valid_log.scan("Signing client assertions with ES256 (EC P-256) keys is deprecated.").length)
+        assert_equal(1, valid_log.scan("Signing client assertions with an RSA key under 3072 bits").length)
+      end
+
       private
 
       def create_assertion(shop: @shop, client_id: @client_id, kid: @kid, private_key:, **options)
         ShopifyAPI::Auth::ClientAssertion.create(shop:, client_id:, kid:, private_key:, **options)
+      end
+
+      def capture_warnings(log_level: :warn)
+        output = StringIO.new
+        ShopifyAPI::Context.setup(
+          api_key: ShopifyAPI::Context.api_key,
+          api_secret_key: ShopifyAPI::Context.api_secret_key,
+          api_version: ShopifyAPI::Context.api_version,
+          host: ShopifyAPI::Context.host,
+          scope: ShopifyAPI::Context.scope.to_s,
+          is_private: ShopifyAPI::Context.private?,
+          is_embedded: ShopifyAPI::Context.embedded?,
+          logger: ::Logger.new(output),
+          log_level: log_level,
+          openssl_version_warning: false,
+        )
+        yield
+        output.string
+      end
+
+      def reset_deprecated_key_warnings!
+        ShopifyAPI::Auth::ClientAssertion.send(:reset_deprecated_key_warnings!)
       end
 
       def decode_unverified(assertion)
