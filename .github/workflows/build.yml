@@ -41,3 +41,24 @@ jobs:
       - name: Run REST wrapper tests
         run: |
           bundle exec rake test:rest_wrappers
+
+  ml_dsa:
+    # Ubuntu 24.04 has OpenSSL 3.0, which has no ML-DSA, so the build job skips the ML-DSA-65 tests. The Ruby
+    # image on Debian 13 links OpenSSL 3.5, so this job runs them.
+    name: ML-DSA-65 tests (Ruby 3.4, OpenSSL 3.5)
+    runs-on: ubuntu-24.04
+    container: ruby:3.4-trixie
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Check that OpenSSL has ML-DSA-65
+        run: |
+          ruby -ropenssl -e 'puts OpenSSL::OPENSSL_LIBRARY_VERSION; OpenSSL::PKey.generate_key("ML-DSA-65")'
+      - name: Run Bundle Commands
+        # Without the development gems: prism 0.21.0, which tapioca needs, does not build with the GCC of Debian 13.
+        run: |
+          bundle config set --local without development
+          bundle config set ignore_messages true
+          bundle
+      - name: Run tests
+        run: |
+          bundle exec ruby -Itest -e 'Dir["test/**/*_test.rb"].reject { |f| f.start_with?("test/rest/") }.sort.each { |f| require File.expand_path(f) }'
