@@ -3,6 +3,7 @@
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
 - `ShopifyAPI::Auth::ClientAssertion.create` signs with an ML-DSA-65 private key as `ML-DSA-65`, the post-quantum algorithm that Shopify verifies for client assertions. Use it for new keys. It needs a Ruby whose `openssl` links OpenSSL 3.5 or later, and adds no gem dependency. An RSA key of at least 3072 bits (`RS256`) stays the fallback for an older OpenSSL. ML-DSA-44 and ML-DSA-87 keys raise `ShopifyAPI::Errors::InvalidClientAssertionError`. See the [OAuth documentation](docs/usage/oauth.md#signing-keys).
+- `ShopifyAPI::Context.setup` logs a warning one time when Ruby's OpenSSL (`OpenSSL::OPENSSL_LIBRARY_VERSION`) is older than 3.5. With an older OpenSSL, TLS connections to Shopify do not use post-quantum key exchange (`X25519MLKEM768`). The gem continues to work. To silence the warning, pass the new `openssl_version_warning: false` option to `ShopifyAPI::Context.setup`. See [Post-quantum TLS and OpenSSL](README.md#post-quantum-tls-and-openssl).
 
 ## 16.4.2 (2026-12-17)
 
