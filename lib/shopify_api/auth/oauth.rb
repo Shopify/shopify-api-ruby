@@ -72,7 +72,9 @@ module ShopifyAPI
           raise Errors::InvalidOauthError,
             "Invalid state in OAuth callback." unless state == auth_query.state
 
-          null_session = Auth::Session.new(shop: auth_query.shop)
+          shop = Utils::ShopValidator.sanitize!(auth_query.shop)
+
+          null_session = Auth::Session.new(shop: shop)
           body = {
             client_id: Context.api_key,
             client_secret: Context.api_secret_key,
@@ -88,6 +90,7 @@ module ShopifyAPI
                 path: "access_token",
                 body: body,
                 body_type: "application/json",
+                follow_redirects: false,
               ),
             )
           rescue ShopifyAPI::Errors::HttpResponseError => e
@@ -96,7 +99,7 @@ module ShopifyAPI
           end
 
           session_params = T.cast(response.body, T::Hash[String, T.untyped]).to_h
-          session = Session.from(shop: auth_query.shop,
+          session = Session.from(shop: shop,
             access_token_response: Oauth::AccessTokenResponse.from_hash(session_params))
 
           cookie = if Context.embedded?
@@ -106,7 +109,7 @@ module ShopifyAPI
             )
           else
             SessionCookie.new(
-              value: session.id,
+              value: Utils::SessionUtils.signed_session_cookie_value(session.id),
               expires: session.expires ? session.expires : nil,
             )
           end

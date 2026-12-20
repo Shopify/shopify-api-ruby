@@ -9,6 +9,8 @@ module ShopifyAPI
       extend T::Sig
 
       RETRY_WAIT_TIME = 1
+      MAX_REDIRECTS = 5
+      REDIRECT_STATUSES = T.let([301, 302, 303, 307, 308].freeze, T::Array[Integer])
 
       sig { params(base_path: String, session: T.nilable(Auth::Session)).void }
       def initialize(base_path:, session: nil)
@@ -60,7 +62,8 @@ module ShopifyAPI
             query: request.query,
             body: request.body.class == Hash ? T.unsafe(request.body).to_json : request.body,
           }
-          request_options[:follow_redirects] = request.follow_redirects unless request.follow_redirects.nil?
+          # Unless the request asks HTTParty to follow redirects, they are handled below.
+          request_options[:follow_redirects] = false unless request.follow_redirects
 
           if request.suppress_inherited_http_auth
             verify_no_url_credentials!(parsed_uri)
@@ -77,6 +80,10 @@ module ShopifyAPI
             blocked_response = HttpResponse.new(code: res.code.to_i, headers: res.headers.to_h, body: res.body.to_s)
             raise ShopifyAPI::Errors::HttpResponseError.new(response: blocked_response),
               blocked_redirect_message(res)
+          end
+
+          if request.follow_redirects.nil?
+            res = follow_same_origin_redirects(res, parsed_uri, request.http_method, request_options)
           end
 
           begin
@@ -217,6 +224,94 @@ module ShopifyAPI
           "the redirect target. Nothing was sent there. Check any proxy or ShopifyAPI::Context.api_host " \
           "configuration in front of the endpoint, and retry with a newly created client assertion if you " \
           "are using one."
+      end
+
+      # The Location values of a response that is a redirect to follow. Empty for any other response.
+      sig { params(res: HTTParty::Response).returns(T::Array[String]) }
+      def redirect_locations(res)
+        return [] unless REDIRECT_STATUSES.include?(res.code.to_i)
+
+        Array(res.headers.to_h["location"]).map(&:to_s).reject(&:empty?)
+      end
+
+      # Follows a redirect only while it stays on the scheme, host, and port the request was sent to, so the
+      # request's headers and body go nowhere else. As in HTTParty, a 307 or 308 repeats the request, and any
+      # other redirect becomes a GET with no body. Raises when a redirect is not followed.
+      sig do
+        params(
+          res: HTTParty::Response,
+          uri: URI::Generic,
+          http_method: Symbol,
+          options: T::Hash[Symbol, T.untyped],
+        ).returns(HTTParty::Response)
+      end
+      def follow_same_origin_redirects(res, uri, http_method, options)
+        options = options.except(:query)
+        followed = 0
+
+        loop do
+          locations = redirect_locations(res)
+          return res if locations.empty?
+
+          location = locations.join(", ")
+          target = locations.one? ? redirect_target(uri, location) : nil
+
+          if target.nil?
+            raise_unfollowed_redirect(
+              res,
+              "Refused to follow the #{res.code} redirect, because its Location header could not be read as one " \
+                "URL: #{location}. Nothing was sent there.",
+            )
+          elsif target.userinfo
+            raise_unfollowed_redirect(
+              res,
+              "Refused to follow the #{res.code} redirect, because its Location header has a user name or " \
+                "password. Nothing was sent there.",
+            )
+          elsif !same_origin?(target, uri)
+            raise_unfollowed_redirect(
+              res,
+              "Refused to follow the #{res.code} redirect to #{location}, because it leaves the scheme, host, " \
+                "and port this request was sent to. Nothing was sent there. Check any proxy or " \
+                "ShopifyAPI::Context.api_host configuration in front of the endpoint.",
+            )
+          elsif followed == MAX_REDIRECTS
+            raise_unfollowed_redirect(
+              res,
+              "Stopped after following #{MAX_REDIRECTS} redirects on the host this request was sent to. The last " \
+                "response was a #{res.code} redirect to #{location}. Check for a redirect loop.",
+            )
+          end
+
+          unless [307, 308].include?(res.code.to_i)
+            http_method = :get
+            options = options.except(:body)
+          end
+
+          res = T.cast(HTTParty.send(http_method, target.to_s, **options), HTTParty::Response)
+          uri = target
+          followed += 1
+        end
+      end
+
+      sig { params(uri: URI::Generic, location: String).returns(T.nilable(URI::Generic)) }
+      def redirect_target(uri, location)
+        URI.join(uri.to_s, location)
+      rescue URI::Error
+        nil
+      end
+
+      # Scheme and host names are not case-sensitive.
+      sig { params(target: URI::Generic, uri: URI::Generic).returns(T::Boolean) }
+      def same_origin?(target, uri)
+        [target.scheme&.downcase, target.host&.downcase, target.port] ==
+          [uri.scheme&.downcase, uri.host&.downcase, uri.port]
+      end
+
+      sig { params(res: HTTParty::Response, message: String).returns(T.noreturn) }
+      def raise_unfollowed_redirect(res, message)
+        response = HttpResponse.new(code: res.code.to_i, headers: res.headers.to_h, body: res.body.to_s)
+        raise ShopifyAPI::Errors::HttpResponseError.new(response: response), message
       end
 
       # HTTParty's `set_basic_auth_from_uri` rebuilds `basic_auth` from the URL after an explicit `nil`

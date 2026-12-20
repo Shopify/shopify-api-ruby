@@ -55,6 +55,32 @@ module ShopifyAPITest
         assert(ShopifyAPI::Utils::HmacValidator.validate(auth_query))
       end
 
+      def test_rejects_signature_when_api_secret_key_is_empty
+        modify_context(api_secret_key: "", old_api_secret_key: nil)
+        auth_query = ShopifyAPI::Auth::Oauth::AuthQuery.new(
+          code: @query[:code],
+          shop: @query[:shop],
+          timestamp: @query[:timestamp],
+          state: @query[:state],
+          host: @query[:host],
+          hmac: hmac(@query, ""),
+        )
+        refute(ShopifyAPI::Utils::HmacValidator.validate(auth_query))
+      end
+
+      def test_rejects_signature_when_old_api_secret_key_is_empty
+        ShopifyAPI::Context.stubs(:old_api_secret_key).returns("")
+        auth_query = ShopifyAPI::Auth::Oauth::AuthQuery.new(
+          code: @query[:code],
+          shop: @query[:shop],
+          timestamp: @query[:timestamp],
+          state: @query[:state],
+          host: @query[:host],
+          hmac: hmac(@query, ""),
+        )
+        refute(ShopifyAPI::Utils::HmacValidator.validate(auth_query))
+      end
+
       private
 
       def hmac(query_to_sign, secret)
