@@ -28,6 +28,7 @@ To follow these usage guides, you will need to:
 - have a Shopify Partner account and development store
 - have an app already set up in your test store or partner account
 - add the URL and the appropriate redirect for your OAuth callback route to your app settings
+- for post-quantum TLS to Shopify, use a Ruby linked with OpenSSL 3.5 or newer (see [Post-quantum TLS and OpenSSL](#post-quantum-tls-and-openssl))
 
 ## Installation
 
@@ -42,6 +43,21 @@ or use [bundler](https://bundler.io):
 ```sh
 bundle add shopify_api
 ```
+
+### Post-quantum TLS and OpenSSL
+
+This gem sends its requests with Ruby's `Net::HTTP`, through HTTParty. TLS uses the OpenSSL library that Ruby's `openssl` extension links. The gem does not set TLS groups, so OpenSSL's defaults apply:
+
+- With OpenSSL 3.5 or newer, the TLS handshake offers the post-quantum hybrid key exchange `X25519MLKEM768`. Shopify accepts it.
+- With an older OpenSSL, the handshake offers only classical key exchange, such as `X25519`. A future quantum computer can break it, also for traffic that someone records today.
+
+To see the OpenSSL version that your app uses, run this command in your app:
+
+```sh
+bundle exec ruby -ropenssl -e 'puts OpenSSL::OPENSSL_LIBRARY_VERSION'
+```
+
+When the version is older than 3.5, `ShopifyAPI::Context.setup` logs a warning one time. The gem continues to work with the older OpenSSL. To fix it, install OpenSSL 3.5 or newer, and use a Ruby and an `openssl` gem built with it. To silence the warning, pass `openssl_version_warning: false` to `ShopifyAPI::Context.setup`.
 
 ## Steps to use the Gem
 

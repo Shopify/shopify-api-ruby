@@ -38,6 +38,7 @@ module ShopifyAPI
                 path: "access_token",
                 body:,
                 body_type: "application/json",
+                follow_redirects: false,
               ),
             )
           rescue ShopifyAPI::Errors::HttpResponseError => error
