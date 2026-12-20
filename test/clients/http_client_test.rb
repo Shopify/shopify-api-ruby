@@ -94,6 +94,22 @@ module ShopifyAPITest
         ShopifyAPI::Context.deactivate_session
       end
 
+      def test_request_using_active_session_ignores_a_session_activated_in_another_fiber
+        other_session = ShopifyAPI::Auth::Session.new(shop: "other-shop.myshopify.com", access_token: "other-token")
+
+        fiber = Fiber.new do
+          ShopifyAPI::Context.activate_session(@session)
+          Fiber.yield
+          @client = ShopifyAPI::Clients::HttpClient.new(base_path: @base_path)
+          simple_http_test(:get)
+        end
+        fiber.resume
+
+        Fiber.new { ShopifyAPI::Context.activate_session(other_session) }.resume
+
+        fiber.resume
+      end
+
       def test_request_with_empty_response_body
         @success_body = {}
 
@@ -321,6 +337,162 @@ module ShopifyAPITest
         verify_http_request
 
         assert_requested(:get, redirect_url, times: 1)
+      end
+
+      def test_a_redirect_to_the_same_origin_with_307_repeats_the_request
+        redirect_url = "https://#{@shop}#{@base_path}/redirected"
+        stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+          .with(query: @request.query)
+          .to_return(status: 307, headers: { "Location" => redirect_url }, body: "")
+        stub_request(:post, redirect_url)
+          .with(body: @request.body.to_json, headers: @expected_headers)
+          .to_return(body: @success_body.to_json, headers: @response_headers)
+
+        verify_http_request
+
+        assert_requested(:post, redirect_url, times: 1)
+      end
+
+      def test_a_redirect_with_a_relative_location_is_followed
+        stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+          .with(query: @request.query)
+          .to_return(status: 303, headers: { "Location" => "#{@base_path}/redirected?page=2" }, body: "")
+        stub_request(:get, "https://#{@shop}#{@base_path}/redirected?page=2")
+          .with(headers: @expected_headers)
+          .to_return(body: @success_body.to_json, headers: @response_headers)
+
+        verify_http_request
+
+        assert_requested(:get, "https://#{@shop}#{@base_path}/redirected?page=2", times: 1)
+      end
+
+      def test_a_redirect_to_another_origin_is_not_followed
+        [
+          "https://other-shop.myshopify.com#{@base_path}/redirected",
+          "http://#{@shop}#{@base_path}/redirected",
+          "https://#{@shop}:8443#{@base_path}/redirected",
+          "//other-shop.myshopify.com#{@base_path}/redirected",
+        ].each do |redirect_url|
+          [302, 307].each do |status|
+            WebMock.reset!
+            stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+              .with(query: @request.query)
+              .to_return(status: status, headers: { "Location" => redirect_url }, body: "")
+            target = redirect_url.start_with?("//") ? "https:#{redirect_url}" : redirect_url
+            stub_request(:any, target).to_return(body: @success_body.to_json, headers: @response_headers)
+
+            error = assert_raises(ShopifyAPI::Errors::HttpResponseError) { @client.request(@request) }
+
+            assert_equal(status, error.code)
+            assert_includes(error.message, redirect_url)
+            assert_includes(error.message, "Nothing was sent there")
+            assert_not_requested(:any, target)
+          end
+        end
+      end
+
+      def test_more_same_origin_redirects_than_the_limit_are_not_followed
+        redirect_url = "https://#{@shop}#{@base_path}/redirected"
+        stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+          .with(query: @request.query)
+          .to_return(status: 302, headers: { "Location" => redirect_url }, body: "")
+        stub_request(:get, redirect_url).to_return(status: 302, headers: { "Location" => redirect_url }, body: "")
+
+        error = assert_raises(ShopifyAPI::Errors::HttpResponseError) { @client.request(@request) }
+
+        assert_equal(302, error.code)
+        assert_includes(error.message, "Stopped after following #{ShopifyAPI::Clients::HttpClient::MAX_REDIRECTS} redirects")
+        assert_includes(error.message, redirect_url)
+        refute_includes(error.message, "Nothing was sent there")
+        assert_requested(:get, redirect_url, times: ShopifyAPI::Clients::HttpClient::MAX_REDIRECTS)
+      end
+
+      def test_a_redirect_whose_location_cannot_be_read_as_one_url_is_not_followed
+        target = "https://#{@shop}#{@base_path}/redirected"
+        [
+          "http://[not-a-url",
+          [target, "https://#{@shop}#{@base_path}/other"],
+        ].each do |location|
+          WebMock.reset!
+          stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+            .with(query: @request.query)
+            .to_return(status: 302, headers: { "Location" => location }, body: "")
+          stub_request(:any, /redirected|other/).to_return(body: @success_body.to_json, headers: @response_headers)
+
+          error = assert_raises(ShopifyAPI::Errors::HttpResponseError) { @client.request(@request) }
+
+          assert_equal(302, error.code)
+          assert_includes(error.message, "Location header could not be read as one URL")
+          assert_not_requested(:any, /redirected|other/)
+        end
+      end
+
+      def test_a_redirect_whose_location_has_a_user_name_or_password_is_not_followed
+        redirect_url = "https://#{@shop}#{@base_path}/redirected"
+        stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+          .with(query: @request.query)
+          .to_return(
+            status: 302,
+            headers: { "Location" => "https://a-user:a-password@#{@shop}#{@base_path}/redirected" },
+            body: "",
+          )
+        stub_request(:any, redirect_url).to_return(body: @success_body.to_json, headers: @response_headers)
+
+        error = assert_raises(ShopifyAPI::Errors::HttpResponseError) { @client.request(@request) }
+
+        assert_equal(302, error.code)
+        assert_includes(error.message, "user name or password")
+        refute_includes(error.message, "a-password")
+        assert_not_requested(:any, redirect_url)
+      end
+
+      def test_a_redirect_to_the_same_host_in_another_case_is_followed
+        [
+          ["test-shop.myshopify.com", "https://TEST-SHOP.myshopify.com#{@base_path}/redirected"],
+          ["Test-Shop.myshopify.com", "HTTPS://test-shop.myshopify.com#{@base_path}/redirected"],
+        ].each do |shop, redirect_url|
+          WebMock.reset!
+          session = ShopifyAPI::Auth::Session.new(shop: shop, access_token: @token)
+          client = ShopifyAPI::Clients::HttpClient.new(session: session, base_path: @base_path)
+          stub_request(:post, "https://#{shop}#{@base_path}/#{@request.path}")
+            .with(query: @request.query)
+            .to_return(status: 303, headers: { "Location" => redirect_url }, body: "")
+          stub_request(:get, "https://test-shop.myshopify.com#{@base_path}/redirected")
+            .to_return(body: @success_body.to_json, headers: @response_headers)
+
+          response = client.request(@request)
+
+          assert(response.ok?)
+          assert_requested(:get, "https://test-shop.myshopify.com#{@base_path}/redirected", times: 1)
+        end
+      end
+
+      def test_only_the_standard_redirect_statuses_are_followed
+        redirect_url = "https://#{@shop}#{@base_path}/redirected"
+
+        [301, 302, 303, 307, 308].each do |status|
+          WebMock.reset!
+          stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+            .with(query: @request.query)
+            .to_return(status: status, headers: { "Location" => redirect_url }, body: "")
+          stub_request(:any, redirect_url).to_return(body: @success_body.to_json, headers: @response_headers)
+
+          assert(@client.request(@request).ok?, "expected a #{status} to be followed")
+          assert_requested(:any, redirect_url, times: 1)
+        end
+
+        [300, 305, 306, 399].each do |status|
+          WebMock.reset!
+          stub_request(:post, "https://#{@shop}#{@base_path}/#{@request.path}")
+            .with(query: @request.query)
+            .to_return(status: status, headers: { "Location" => redirect_url }, body: "")
+          stub_request(:any, redirect_url).to_return(body: @success_body.to_json, headers: @response_headers)
+
+          error = assert_raises(ShopifyAPI::Errors::HttpResponseError) { @client.request(@request) }
+
+          assert_equal(status, error.code)
+          assert_not_requested(:any, redirect_url)
+        end
       end
 
       def test_a_requests_body_type_does_not_leak_into_the_next_request

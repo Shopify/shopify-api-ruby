@@ -125,6 +125,44 @@ module ShopifyAPITest
         end
       end
 
+      def test_exchange_token_rejects_non_shopify_dest_domain
+        modify_context(is_embedded: true)
+        attacker_payload = @jwt_payload.merge(
+          iss: "https://attacker.example/admin",
+          dest: "https://attacker.example",
+        )
+        attacker_token = JWT.encode(attacker_payload, ShopifyAPI::Context.api_secret_key, "HS256")
+
+        assert_raises(ShopifyAPI::Errors::InvalidShopError) do
+          ShopifyAPI::Auth::TokenExchange.exchange_token(
+            session_token: attacker_token,
+            requested_token_type: ShopifyAPI::Auth::TokenExchange::RequestedTokenType::OFFLINE_ACCESS_TOKEN,
+          )
+        end
+        assert_not_requested(:post, "https://attacker.example/admin/oauth/access_token")
+      end
+
+      def test_exchange_token_rejects_empty_secret_token_when_old_secret_is_empty
+        modify_context(is_embedded: true, old_api_secret_key: "")
+        attacker_payload = @jwt_payload.merge(
+          iss: "https://attacker.example/admin",
+          dest: "https://attacker.example",
+        )
+        header = Base64.urlsafe_encode64({ alg: "HS256", typ: "JWT" }.to_json, padding: false)
+        body = Base64.urlsafe_encode64(attacker_payload.to_json, padding: false)
+        signing_input = "#{header}.#{body}"
+        signature = Base64.urlsafe_encode64(OpenSSL::HMAC.digest("SHA256", "", signing_input), padding: false)
+        forged_token = "#{signing_input}.#{signature}"
+
+        assert_raises(ShopifyAPI::Errors::InvalidJwtTokenError) do
+          ShopifyAPI::Auth::TokenExchange.exchange_token(
+            session_token: forged_token,
+            requested_token_type: ShopifyAPI::Auth::TokenExchange::RequestedTokenType::OFFLINE_ACCESS_TOKEN,
+          )
+        end
+        assert_not_requested(:post, "https://attacker.example/admin/oauth/access_token")
+      end
+
       def test_exchange_token_rejected_session_token
         modify_context(is_embedded: true)
         stub_request(:post, "https://#{@shop}/admin/oauth/access_token")
@@ -218,6 +256,36 @@ module ShopifyAPITest
         )
 
         assert_equal(expected_session, session)
+      end
+
+      def test_exchange_token_does_not_follow_redirects
+        modify_context(is_embedded: true, expiring_offline_access_tokens: false)
+        redirect_url = "https://other-shop.myshopify.com/admin/oauth/access_token"
+        stub_request(:post, "https://#{@shop}/admin/oauth/access_token")
+          .to_return(status: 307, headers: { "Location" => redirect_url })
+        stub_request(:any, redirect_url).to_return(body: @offline_token_response.to_json)
+
+        assert_raises(ShopifyAPI::Errors::HttpResponseError) do
+          ShopifyAPI::Auth::TokenExchange.exchange_token(
+            session_token: @session_token,
+            requested_token_type: ShopifyAPI::Auth::TokenExchange::RequestedTokenType::OFFLINE_ACCESS_TOKEN,
+          )
+        end
+
+        assert_not_requested(:any, redirect_url)
+      end
+
+      def test_migrate_to_expiring_token_does_not_follow_redirects
+        redirect_url = "https://other-shop.myshopify.com/admin/oauth/access_token"
+        stub_request(:post, "https://#{@shop}/admin/oauth/access_token")
+          .to_return(status: 307, headers: { "Location" => redirect_url })
+        stub_request(:any, redirect_url).to_return(body: @offline_token_response.to_json)
+
+        assert_raises(ShopifyAPI::Errors::HttpResponseError) do
+          ShopifyAPI::Auth::TokenExchange.migrate_to_expiring_token(shop: @shop, non_expiring_offline_token: "token")
+        end
+
+        assert_not_requested(:any, redirect_url)
       end
 
       def test_exchange_token_expiring_offline_token

@@ -94,14 +94,11 @@ module ShopifyAPI
           path = T.must(get_path(http_method: :get, operation: :get, ids: ids))
           response = client.get(path: path, query: params.compact, headers: headers)
 
-          instance_variable_get(:"@prev_page_info").value = [response_state_generation, response.prev_page_info]
-          instance_variable_get(:"@next_page_info").value = [response_state_generation, response.next_page_info]
-
-          instance_variable_get(:"@retry_request_after").value = [
-            response_state_generation,
-            response.retry_request_after,
-          ]
-          instance_variable_get(:"@api_call_limit").value = [response_state_generation, response.api_call_limit]
+          state = response_state(generation: response_state_generation)
+          state[:prev_page_info] = response.prev_page_info
+          state[:next_page_info] = response.next_page_info
+          state[:retry_request_after] = response.retry_request_after
+          state[:api_call_limit] = response.api_call_limit
 
           create_instances_from_response(response: response, session: T.must(session))
         end
@@ -128,47 +125,38 @@ module ShopifyAPI
 
         sig { returns(T.nilable(String)) }
         def prev_page_info
-          response_metadata(:@prev_page_info)
+          response_state[:prev_page_info]
         end
 
         sig { returns(T.nilable(String)) }
         def next_page_info
-          response_metadata(:@next_page_info)
+          response_state[:next_page_info]
         end
 
         sig { returns(T::Boolean) }
         def prev_page?
-          !prev_page_info.nil?
+          !response_state[:prev_page_info].nil?
         end
 
         sig { returns(T::Boolean) }
         def next_page?
-          !next_page_info.nil?
+          !response_state[:next_page_info].nil?
         end
 
         sig { returns T.nilable(Float) }
         def retry_request_after
-          response_metadata(:@retry_request_after)
+          response_state[:retry_request_after]
         end
 
         sig { returns T.nilable(T::Hash[String, Integer]) }
         def api_call_limit
-          response_metadata(:@api_call_limit)
+          response_state[:api_call_limit]
         end
 
         sig { params(attribute: Symbol).returns(T::Boolean) }
         def has_many?(attribute)
           @has_many.include?(attribute)
         end
-
-        sig { params(attribute: Symbol).returns(T.untyped) }
-        def response_metadata(attribute)
-          value = instance_variable_get(attribute).value
-          return nil unless value.is_a?(Array) && value[0] == ShopifyAPI::Context.rest_response_state_generation
-
-          value[1]
-        end
-        private :response_metadata
 
         sig { params(attribute: Symbol).returns(T::Boolean) }
         def has_one?(attribute)
@@ -210,7 +198,8 @@ module ShopifyAPI
 
             max_ids = path_ids.length
             match = T.cast(path[:path], String).gsub(/(<([^>]+)>)/) do
-              url_ids[T.unsafe(Regexp.last_match)[2].to_sym]
+              id_name = T.unsafe(Regexp.last_match)[2]
+              path_segment(id_name, url_ids[id_name.to_sym])
             end
           end
 
@@ -315,6 +304,35 @@ module ShopifyAPI
           end
 
           instance
+        end
+
+        private
+
+        # The pagination and rate limit values from this resource class's last response. Thread#[] is
+        # fiber-local, so fibers that share a thread each keep their own values.
+        sig { params(generation: Integer).returns(T::Hash[Symbol, T.untyped]) }
+        def response_state(generation: ShopifyAPI::Context.rest_response_state_generation)
+          states = (Thread.current[:shopify_api_rest_response_state] ||= {})
+          state = states[self]
+          if state.nil? || state[:generation] != generation
+            state = { generation: generation }
+            states[self] = state
+          end
+          state
+        end
+
+        # An ID fills exactly one segment of the request path. It is percent-encoded so that "/", "?",
+        # and "#" cannot end the segment early. "", "." and ".." are refused instead: they contain
+        # nothing to encode, and a server reads them as no segment, "this segment" and "the parent
+        # segment".
+        sig { params(name: String, id: T.untyped).returns(String) }
+        def path_segment(name, id)
+          segment = id.to_s
+          if ["", ".", ".."].include?(segment)
+            raise Errors::InvalidHttpRequestError, "Invalid #{name} for a REST resource path: #{segment.inspect}"
+          end
+
+          URI.encode_uri_component(segment)
         end
       end
 

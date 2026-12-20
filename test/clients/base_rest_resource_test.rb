@@ -393,6 +393,45 @@ module ShopifyAPITest
         assert_requested(stubbed_request)
       end
 
+      def test_path_id_cannot_end_the_path_early
+        { "632910392.json?" => "632910392.json%3F", "632910392#" => "632910392%23" }.each do |product_id, encoded_id|
+          stubbed_request = stub_request(:delete, "#{@prefix}/products/#{encoded_id}/variants/808950810.json")
+            .to_return(status: 200, body: "{}")
+
+          ShopifyAPI::Variant.delete(product_id: product_id, id: 808950810, session: @session)
+
+          assert_requested(stubbed_request)
+        end
+      end
+
+      def test_path_id_cannot_add_path_segments
+        body = { fake_resource: { id: 5, attribute: "attribute" } }.to_json
+        stubbed_request = stub_request(:get, "#{@prefix}/fake_resources/1%2F..%2F..%2Fother_resources%2F5.json")
+          .to_return(body: body)
+
+        TestHelpers::FakeResource.find(id: "1/../../other_resources/5", session: @session)
+
+        assert_requested(stubbed_request)
+      end
+
+      def test_path_id_cannot_be_a_dot_segment
+        [".", ".."].each do |product_id|
+          assert_raises(ShopifyAPI::Errors::InvalidHttpRequestError) do
+            ShopifyAPI::Variant.delete(product_id: product_id, id: 808950810, session: @session)
+          end
+        end
+      end
+
+      def test_path_id_cannot_be_empty
+        assert_raises(ShopifyAPI::Errors::InvalidHttpRequestError) do
+          TestHelpers::FakeResource.find(id: "", session: @session)
+        end
+
+        assert_raises(ShopifyAPI::Errors::InvalidHttpRequestError) do
+          ShopifyAPI::Variant.delete(product_id: "", id: 808950810, session: @session)
+        end
+      end
+
       def test_pagination
         body = { fake_resources: [] }.to_json
 
@@ -501,6 +540,38 @@ module ShopifyAPITest
         end
 
         threads.each(&:join)
+      end
+
+      def test_pagination_is_fiber_safe
+        shops = ["test-shop1.myshopify.com", "test-shop2.myshopify.com"]
+
+        shops.each_with_index do |shop, index|
+          prefix = "https://#{shop}/admin/api/#{ShopifyAPI::Context.api_version}"
+          stub_request(:get, "#{prefix}/fake_resources.json")
+            .to_return(body: { fake_resources: [] }.to_json, headers: {
+              "link" => "<#{prefix}/fake_resources.json?page_info=prev-#{index}>; rel=\"previous\", " \
+                "<#{prefix}/fake_resources.json?page_info=next-#{index}>; rel=\"next\"",
+              "X-Shopify-Shop-Api-Call-Limit" => "#{index}/40",
+              "Retry-After" => "#{index}.5",
+            })
+        end
+
+        fibers = shops.map do |shop|
+          T.unsafe(Fiber).new do
+            TestHelpers::FakeResource.all(session: ShopifyAPI::Auth::Session.new(shop: shop, access_token: "token"))
+            Fiber.yield
+            [
+              TestHelpers::FakeResource.prev_page_info,
+              TestHelpers::FakeResource.next_page_info,
+              TestHelpers::FakeResource.api_call_limit[:request_count],
+              TestHelpers::FakeResource.retry_request_after,
+            ]
+          end
+        end
+
+        fibers.each(&:resume)
+
+        assert_equal([["prev-0", "next-0", 0, 0.5], ["prev-1", "next-1", 1, 1.5]], fibers.map(&:resume))
       end
 
       def test_allows_custom_prefixes

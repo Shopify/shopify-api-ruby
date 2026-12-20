@@ -38,7 +38,7 @@ module ShopifyAPI
 
           # Validate the session token and use the shop from the token's `dest` claim
           jwt_payload = ShopifyAPI::Auth::JwtPayload.new(session_token)
-          dest_shop = jwt_payload.shop
+          dest_shop = Utils::ShopValidator.sanitize!(jwt_payload.shop)
 
           if shop
             ShopifyAPI::Logger.deprecated(
@@ -70,6 +70,7 @@ module ShopifyAPI
                 path: "access_token",
                 body: body,
                 body_type: "application/json",
+                follow_redirects: false,
               ),
             )
           rescue ShopifyAPI::Errors::HttpResponseError => error
@@ -121,6 +122,7 @@ module ShopifyAPI
                 path: "access_token",
                 body: body,
                 body_type: "application/json",
+                follow_redirects: false,
               ),
             )
           rescue ShopifyAPI::Errors::HttpResponseError => error
