@@ -3,7 +3,28 @@
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
 - Keep REST fields named `errors` separate from internal HTTP error tracking.
-- Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
+
+- `ShopifyAPI::Auth::ClientAssertion.create` signs with an ML-DSA-65 private key as `ML-DSA-65`, the post-quantum algorithm that Shopify verifies for client assertions. Use it for new keys. It needs a Ruby whose `openssl` links OpenSSL 3.5 or later, and adds no gem dependency. An RSA key of at least 3072 bits (`RS256`) stays the fallback for an older OpenSSL. ML-DSA-44 and ML-DSA-87 keys raise `ShopifyAPI::Errors::InvalidClientAssertionError`. See the [OAuth documentation](docs/usage/oauth.md#signing-keys).
+- `ShopifyAPI::Context.setup` logs a warning one time when Ruby's OpenSSL (`OpenSSL::OPENSSL_LIBRARY_VERSION`) is older than 3.5. With an older OpenSSL, TLS connections to Shopify do not use post-quantum key exchange (`X25519MLKEM768`). The gem continues to work. To silence the warning, pass the new `openssl_version_warning: false` option to `ShopifyAPI::Context.setup`. See [Post-quantum TLS and OpenSSL](README.md#post-quantum-tls-and-openssl).
+- `ShopifyAPI::Auth::ClientAssertion.create` logs a deprecation warning once per process (per deprecated key type) through `ShopifyAPI::Logger.warn` when signing with an `ES256` (EC P-256) key or an RSA key shorter than 3072 bits. Existing keys continue to work; rotate to an `ML-DSA-65` key or an RSA key of at least 3072 bits. See the [OAuth documentation](docs/usage/oauth.md#signing-keys).
+
+## 16.4.2 (2026-12-17)
+
+Harden request validation:
+
+- An empty API secret key is no longer used to verify anything. `ShopifyAPI::Auth::JwtPayload` raises `ShopifyAPI::Errors::InvalidJwtTokenError` instead of verifying a token with an empty primary or old API secret key. `ShopifyAPI::Utils::HmacValidator.validate` returns `false`, so `ShopifyAPI::Webhooks::Registry.process` and `ShopifyAPI::Auth::Oauth.validate_auth_callback` reject the request. `ShopifyAPI::Context.setup` reads an empty `old_api_secret_key` (`""`) as `nil`.
+- `ShopifyAPI::Auth::TokenExchange.exchange_token` now validates the session token's `dest` host, and `ShopifyAPI::Auth::Oauth.validate_auth_callback` the callback `shop`, with `ShopifyAPI::Utils::ShopValidator.sanitize!`. Both raise `ShopifyAPI::Errors::InvalidShopError` for untrusted domains.
+- `ShopifyAPI::Auth::Oauth.validate_auth_callback` now returns a signed session cookie value, and `current_session_id` raises `ShopifyAPI::Errors::CookieNotFoundError` unless the cookie carries that signature. No cookie is accepted while `api_secret_key` is empty. Session cookies set before upgrading stop working, so non-embedded apps send those users through OAuth again. If your app sets the cookie value itself, build it with `ShopifyAPI::Utils::SessionUtils.signed_session_cookie_value`. During a rolling deploy, servers on the old version and servers on this version don't accept each other's session cookies.
+- `ShopifyAPI::Utils::SessionUtils.session_id_from_shopify_id_token` and `current_session_id` now lower-case the shop domain from a session token. A session stored under a mixed-case shop domain is no longer found.
+- `ShopifyAPI::Webhooks::Registry.process` now raises `ShopifyAPI::Errors::InvalidWebhookError` when a signed request body has whitespace before the opening `{`.
+
+Other changes:
+
+- Token requests no longer follow redirects: `ShopifyAPI::Auth::Oauth.validate_auth_callback`, `ShopifyAPI::Auth::TokenExchange.exchange_token` and `migrate_to_expiring_token`, and `ShopifyAPI::Auth::RefreshToken.refresh_access_token`. Admin and Storefront API requests now follow a redirect only to the scheme, host, and port the request was sent to, including when `ShopifyAPI::Context.api_host` points at a proxy. They follow only 301, 302, 303, 307, and 308 responses, up to five in a row, and not a `Location` that has a user name or password. Any other redirect raises `ShopifyAPI::Errors::HttpResponseError`, or `ShopifyAPI::Errors::RequestAccessTokenError` from `validate_auth_callback`.
+- `ShopifyAPI::Context.activate_session` now sets the active session for the current fiber instead of the whole thread, and REST resources keep `next_page_info`, `prev_page_info`, `api_call_limit`, and `retry_request_after` for the current fiber too. Code that runs in another fiber, such as an `Async` task or `Enumerator#next`, must activate the session itself or pass `session:`. Read the pagination values in the fiber that made the request.
+- REST resources now percent-encode IDs in the request path, so characters like `/`, `?`, and `#` stay part of the ID. An empty ID, `.`, or `..` raises `ShopifyAPI::Errors::InvalidHttpRequestError`.
+- Require patched `jwt` gem versions (`>= 2.10.3`, excluding `3.0.0`, `3.1.0`, `3.1.1`, and `3.1.2`) in `shopify_api.gemspec`.
+- [#1483](https://github.com/Shopify/shopify-api-ruby/pull/1483) Ensure HTTP response signatures load `OpenStruct` when the application has not loaded it.
 
 ## 16.4.1 (2026-12-07)
 - Deriving an Admin session ID now requires an Admin session token. `session_id_from_shopify_id_token` and `current_session_id` raise `ShopifyAPI::Errors::InvalidJwtTokenError` for tokens from other Shopify surfaces.

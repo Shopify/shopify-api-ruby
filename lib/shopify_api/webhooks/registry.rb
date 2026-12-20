@@ -204,7 +204,7 @@ module ShopifyAPI
 
         sig { params(request: Request).returns(T::Boolean) }
         def json_object?(request)
-          request.to_signable_string.lstrip.start_with?("{") && request.parsed_body.is_a?(Hash)
+          request.to_signable_string.start_with?("{") && request.parsed_body.is_a?(Hash)
         rescue JSON::ParserError, TypeError
           false
         end

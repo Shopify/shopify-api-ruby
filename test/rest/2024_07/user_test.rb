@@ -14,7 +14,7 @@ require "webmock/minitest"
 require "shopify_api"
 require_relative "../../test_helper"
 
-class User202404Test < Test::Unit::TestCase
+class User202407Test < Test::Unit::TestCase
   def setup
     super
 

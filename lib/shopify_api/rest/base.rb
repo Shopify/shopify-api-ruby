@@ -95,11 +95,11 @@ module ShopifyAPI
           path = T.must(get_path(http_method: :get, operation: :get, ids: ids))
           response = client.get(path: path, query: params.compact, headers: headers)
 
-          instance_variable_get(:"@prev_page_info").value = response.prev_page_info
-          instance_variable_get(:"@next_page_info").value = response.next_page_info
+          response_state[:prev_page_info] = response.prev_page_info
+          response_state[:next_page_info] = response.next_page_info
 
-          instance_variable_get(:"@retry_request_after").value = response.retry_request_after
-          instance_variable_get(:"@api_call_limit").value = response.api_call_limit
+          response_state[:retry_request_after] = response.retry_request_after
+          response_state[:api_call_limit] = response.api_call_limit
 
           create_instances_from_response(response: response, session: T.must(session))
         end
@@ -126,32 +126,32 @@ module ShopifyAPI
 
         sig { returns(T.nilable(String)) }
         def prev_page_info
-          instance_variable_get(:"@prev_page_info").value
+          response_state[:prev_page_info]
         end
 
         sig { returns(T.nilable(String)) }
         def next_page_info
-          instance_variable_get(:"@next_page_info").value
+          response_state[:next_page_info]
         end
 
         sig { returns(T::Boolean) }
         def prev_page?
-          !instance_variable_get(:"@prev_page_info").value.nil?
+          !response_state[:prev_page_info].nil?
         end
 
         sig { returns(T::Boolean) }
         def next_page?
-          !instance_variable_get(:"@next_page_info").value.nil?
+          !response_state[:next_page_info].nil?
         end
 
         sig { returns T.nilable(Float) }
         def retry_request_after
-          instance_variable_get(:"@retry_request_after").value
+          response_state[:retry_request_after]
         end
 
         sig { returns T.nilable(T::Hash[String, Integer]) }
         def api_call_limit
-          instance_variable_get(:"@api_call_limit").value
+          response_state[:api_call_limit]
         end
 
         sig { params(attribute: Symbol).returns(T::Boolean) }
@@ -199,7 +199,8 @@ module ShopifyAPI
 
             max_ids = path_ids.length
             match = T.cast(path[:path], String).gsub(/(<([^>]+)>)/) do
-              url_ids[T.unsafe(Regexp.last_match)[2].to_sym]
+              id_name = T.unsafe(Regexp.last_match)[2]
+              path_segment(id_name, url_ids[id_name.to_sym])
             end
           end
 
@@ -304,6 +305,30 @@ module ShopifyAPI
           end
 
           instance
+        end
+
+        private
+
+        # The pagination and rate limit values from this resource class's last response. Thread#[] is
+        # fiber-local, so fibers that share a thread each keep their own values.
+        sig { returns(T::Hash[Symbol, T.untyped]) }
+        def response_state
+          states = (Thread.current[:shopify_api_rest_response_state] ||= {})
+          states[self] ||= {}
+        end
+
+        # An ID fills exactly one segment of the request path. It is percent-encoded so that "/", "?",
+        # and "#" cannot end the segment early. "", "." and ".." are refused instead: they contain
+        # nothing to encode, and a server reads them as no segment, "this segment" and "the parent
+        # segment".
+        sig { params(name: String, id: T.untyped).returns(String) }
+        def path_segment(name, id)
+          segment = id.to_s
+          if ["", ".", ".."].include?(segment)
+            raise Errors::InvalidHttpRequestError, "Invalid #{name} for a REST resource path: #{segment.inspect}"
+          end
+
+          URI.encode_uri_component(segment)
         end
       end
 
