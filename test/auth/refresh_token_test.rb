@@ -78,6 +78,19 @@ module ShopifyAPITest
         end
       end
 
+      def test_refresh_access_token_does_not_follow_redirects
+        redirect_url = "https://other-shop.myshopify.com/admin/oauth/access_token"
+        stub_request(:post, "https://#{@shop}/admin/oauth/access_token")
+          .to_return(status: 307, headers: { "Location" => redirect_url })
+        stub_request(:any, redirect_url).to_return(body: @refresh_token_response.to_json)
+
+        assert_raises(ShopifyAPI::Errors::HttpResponseError) do
+          ShopifyAPI::Auth::RefreshToken.refresh_access_token(shop: @shop, refresh_token: @refresh_token)
+        end
+
+        assert_not_requested(:any, redirect_url)
+      end
+
       def test_refresh_access_token_unauthorized
         stub_request(:post, "https://#{@shop}/admin/oauth/access_token")
           .with(body: @refresh_token_request)

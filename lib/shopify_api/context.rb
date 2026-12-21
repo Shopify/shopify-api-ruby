@@ -18,7 +18,6 @@ module ShopifyAPI
     @logger = T.let(::Logger.new($stdout), T.untyped)
     @log_level = T.let(:info, Symbol)
     @notified_missing_resources_folder = T.let({}, T::Hash[String, T::Boolean])
-    @active_session = T.let(Concurrent::ThreadLocalVar.new { nil }, T.nilable(Concurrent::ThreadLocalVar))
     @user_agent_prefix = T.let(nil, T.nilable(String))
     @old_api_secret_key = T.let(nil, T.nilable(String))
     @response_as_struct = T.let(false, T.nilable(T::Boolean))
@@ -26,6 +25,11 @@ module ShopifyAPI
 
     @rest_resource_loader = T.let(nil, T.nilable(Zeitwerk::Loader))
     @expiring_offline_access_tokens = T.let(false, T::Boolean)
+    @notified_openssl_version = T.let(false, T::Boolean)
+
+    # OpenSSL 3.5 is the first release whose default TLS groups offer the post-quantum hybrid X25519MLKEM768.
+    POST_QUANTUM_TLS_OPENSSL_VERSION = T.let(Gem::Version.new("3.5"), Gem::Version)
+    private_constant :POST_QUANTUM_TLS_OPENSSL_VERSION
 
     class << self
       extend T::Sig
@@ -49,6 +53,7 @@ module ShopifyAPI
           response_as_struct: T.nilable(T::Boolean),
           rest_disabled: T.nilable(T::Boolean),
           expiring_offline_access_tokens: T.nilable(T::Boolean),
+          openssl_version_warning: T::Boolean,
         ).void
       end
       def setup(
@@ -68,7 +73,8 @@ module ShopifyAPI
         api_host: nil,
         response_as_struct: false,
         rest_disabled: false,
-        expiring_offline_access_tokens: false
+        expiring_offline_access_tokens: false,
+        openssl_version_warning: true
       )
         unless ShopifyAPI::AdminVersions::SUPPORTED_ADMIN_VERSIONS.include?(api_version)
           raise Errors::UnsupportedVersionError,
@@ -86,7 +92,7 @@ module ShopifyAPI
         @logger = logger
         @private_shop = private_shop
         @user_agent_prefix = user_agent_prefix
-        @old_api_secret_key = old_api_secret_key
+        @old_api_secret_key = old_api_secret_key&.empty? ? nil : old_api_secret_key
         @response_as_struct = response_as_struct
         @rest_disabled = rest_disabled
         @expiring_offline_access_tokens = T.must(expiring_offline_access_tokens)
@@ -95,6 +101,8 @@ module ShopifyAPI
         else
           :info
         end
+
+        warn_if_openssl_lacks_post_quantum_tls if openssl_version_warning
 
         load_rest_resources(api_version: api_version)
       end
@@ -171,17 +179,18 @@ module ShopifyAPI
 
       sig { returns(T.nilable(Auth::Session)) }
       def active_session
-        @active_session&.value
+        # Thread#[] is fiber-local, so fibers that share a thread each keep their own active session.
+        Thread.current[:shopify_api_active_session]
       end
 
       sig { params(session: T.nilable(Auth::Session)).void }
       def activate_session(session)
-        T.must(@active_session).value = session
+        Thread.current[:shopify_api_active_session] = session
       end
 
       sig { void }
       def deactivate_session
-        T.must(@active_session).value = nil
+        Thread.current[:shopify_api_active_session] = nil
       end
 
       sig { returns(String) }
@@ -200,6 +209,36 @@ module ShopifyAPI
       end
 
       private
+
+      sig { void }
+      def warn_if_openssl_lacks_post_quantum_tls
+        return if @notified_openssl_version
+
+        library_version = openssl_library_version
+        return unless openssl_older_than_post_quantum_tls?(library_version)
+
+        @notified_openssl_version = true
+        ShopifyAPI::Logger.warn(
+          "Ruby uses #{library_version} for TLS. With OpenSSL older than #{POST_QUANTUM_TLS_OPENSSL_VERSION}, " \
+            "TLS connections to Shopify do not use post-quantum key exchange (X25519MLKEM768). To fix this, use " \
+            "a Ruby and an openssl gem built with OpenSSL #{POST_QUANTUM_TLS_OPENSSL_VERSION} or newer. To " \
+            "silence this warning, pass openssl_version_warning: false to ShopifyAPI::Context.setup.",
+        )
+      end
+
+      sig { returns(String) }
+      def openssl_library_version
+        OpenSSL::OPENSSL_LIBRARY_VERSION
+      end
+
+      # Only OpenSSL is checked. Other libraries, such as LibreSSL and AWS-LC, number their releases differently.
+      sig { params(library_version: String).returns(T::Boolean) }
+      def openssl_older_than_post_quantum_tls?(library_version)
+        match = /\AOpenSSL (\d+)\.(\d+)/.match(library_version)
+        return false if match.nil?
+
+        Gem::Version.new("#{match[1]}.#{match[2]}") < POST_QUANTUM_TLS_OPENSSL_VERSION
+      end
 
       sig { params(log_level: T.any(Symbol, String)).returns(T::Boolean) }
       def valid_log_level?(log_level)

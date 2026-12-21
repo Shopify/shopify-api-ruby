@@ -195,6 +195,52 @@ module ShopifyAPITest
         assert_equal("test-shop.myshopify.io", decoded.shop)
         assert_nil(decoded.shopify_user_id)
       end
+
+      def test_decode_jwt_payload_succeeds_with_old_api_secret_key
+        old_secret = "OLD_API_SECRET_KEY"
+        modify_context(old_api_secret_key: old_secret)
+        jwt_token = JWT.encode(@admin_jwt_payload, old_secret, "HS256")
+
+        decoded = ShopifyAPI::Auth::JwtPayload.new(jwt_token)
+        assert_equal("test-shop.myshopify.io", decoded.shop)
+      end
+
+      def test_decode_jwt_payload_rejects_empty_old_api_secret_key
+        jwt_token = encode_hs256_token(@admin_jwt_payload, "")
+        ShopifyAPI::Context.stubs(:old_api_secret_key).returns("")
+        JWT.expects(:decode).with(jwt_token, ShopifyAPI::Context.api_secret_key, true, anything)
+          .raises(JWT::VerificationError, "Signature verification failed")
+          .once
+        JWT.expects(:decode).with(jwt_token, "", true, anything).never
+
+        assert_raises(ShopifyAPI::Errors::InvalidJwtTokenError) do
+          ShopifyAPI::Auth::JwtPayload.new(jwt_token)
+        end
+      end
+
+      def test_decode_jwt_payload_rejects_empty_primary_api_secret_key
+        modify_context(api_secret_key: "", old_api_secret_key: nil)
+        jwt_token = encode_hs256_token(@admin_jwt_payload, "")
+        JWT.expects(:decode).never
+
+        error = assert_raises(ShopifyAPI::Errors::InvalidJwtTokenError) do
+          ShopifyAPI::Auth::JwtPayload.new(jwt_token)
+        end
+        assert_match(/API secret key cannot be empty/, error.message)
+      end
+
+      private
+
+      def encode_hs256_token(payload, secret)
+        header = Base64.urlsafe_encode64({ alg: "HS256", typ: "JWT" }.to_json, padding: false)
+        body = Base64.urlsafe_encode64(payload.to_json, padding: false)
+        signing_input = "#{header}.#{body}"
+        signature = Base64.urlsafe_encode64(
+          OpenSSL::HMAC.digest("SHA256", secret, signing_input),
+          padding: false,
+        )
+        "#{signing_input}.#{signature}"
+      end
     end
   end
 end
