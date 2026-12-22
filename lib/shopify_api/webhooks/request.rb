@@ -7,9 +7,15 @@ module ShopifyAPI
       extend T::Sig
       include Utils::VerifiableQuery
 
-      sig { override.returns(String) }
+      sig { returns(T::Hash[String, String]) }
+      attr_reader :headers
+
+      sig { override.returns(T.nilable(String)) }
       def hmac
-        Digest.hexencode(Base64.decode64(T.cast(shopify_header("hmac-sha256"), String)))
+        raw_hmac = shopify_header("hmac-sha256")
+        return nil unless raw_hmac
+
+        Digest.hexencode(Base64.decode64(raw_hmac))
       end
 
       sig { returns(String) }
@@ -42,14 +48,17 @@ module ShopifyAPI
         JSON.parse(@raw_body)
       end
 
-      sig { params(raw_body: String, headers: T::Hash[String, T.untyped]).void }
+      sig { params(raw_body: String, headers: T::Hash[T.untyped, T.untyped]).void }
       def initialize(raw_body:, headers:)
-        # normalize the headers by forcing lowercase, removing any prepended "http"s, and changing underscores to dashes
-        headers = headers.to_h { |k, v| [k.to_s.downcase.sub("http_", "").gsub("_", "-"), v] }
+        # Rack mixes HTTP headers with server metadata in the same hash.
+        normalized_headers = Rfc9421Validator.normalize_headers(headers)
+
+        required_headers = ["topic", "shop-domain"]
+        required_headers << "hmac-sha256" if Rfc9421Validator.detect_signature(normalized_headers) == :absent
 
         missing_headers = []
-        ["topic", "hmac-sha256", "shop-domain"].each do |name|
-          unless headers.key?("shopify-#{name}") || headers.key?("x-shopify-#{name}")
+        required_headers.each do |name|
+          unless normalized_headers.key?("shopify-#{name}") || normalized_headers.key?("x-shopify-#{name}")
             missing_headers << "shopify-#{name} or x-shopify-#{name}"
           end
         end
@@ -58,13 +67,13 @@ module ShopifyAPI
             "Missing one or more of the required HTTP headers to process webhooks: #{missing_headers}"
         end
 
-        @headers = headers
+        @headers = T.let(normalized_headers, T::Hash[String, String])
         @raw_body = raw_body
       end
 
       private
 
-      sig { params(name: String).returns(T.untyped) }
+      sig { params(name: String).returns(T.nilable(String)) }
       def shopify_header(name)
         @headers["shopify-#{name}"] || @headers["x-shopify-#{name}"]
       end

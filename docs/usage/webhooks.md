@@ -122,15 +122,39 @@ ShopifyAPI::Webhooks::Registry.unregister(topic: "orders/create", session: shop_
 
 ## Process a Webhook
 
-To process an http webhook, you need to listen on the route(s) you provided during the Webhook registration process, then when the route is hit construct a `ShopifyAPI::Webhooks::Request` and call `ShopifyAPI::Webhooks::Registry.process`. This will verify the request did indeed come from Shopify and then call the specified handler for that webhook. An example in Rails is shown below:
+To process an HTTP webhook, listen on the route(s) you provided during webhook registration, construct a `ShopifyAPI::Webhooks::Request`, and call `ShopifyAPI::Webhooks::Registry.process`. By default, `Registry.process` verifies per-attempt RFC 9421 (`tag="shopify-webhook-v1"`) signatures (`Content-Digest`, `Signature-Input`, `Signature`) with a 5-minute replay window (±30s clock skew), falling back to legacy `[X-]Shopify-Hmac-SHA256` only when no `shopify-webhook-v1` signature is present.
+
+Verify webhooks at HTTP ingress **before** queueing background jobs so deliveries don't expire outside the 5-minute replay window.
+
+### Standalone usage
 
 ```ruby
 class WebhookController < ApplicationController
   def webhook
     ShopifyAPI::Webhooks::Registry.process(
-      ShopifyAPI::Webhooks::Request.new(raw_body: request.raw_post, headers: request.headers.to_h)
+      ShopifyAPI::Webhooks::Request.new(raw_body: request.raw_post, headers: request.headers.to_h),
     )
     render json: {success: true}.to_json
   end
 end
 ```
+
+### Custom `keyid` (`webhook_key_id`)
+
+By default, `Registry.process` enforces that the RFC 9421 `keyid` parameter matches `ShopifyAPI::Context.api_key`. When verifying Admin-created shop webhooks (`"shop:<shop-domain>"`) or custom-secret webhooks (`"default"`), configure `webhook_key_id` in `ShopifyAPI::Context.setup` or pass `expected_key_id:` per call:
+
+```ruby
+# Global default in ShopifyAPI::Context.setup:
+ShopifyAPI::Context.setup(
+  # ...
+  webhook_key_id: "shop:my-shop.myshopify.com",
+)
+
+# Or per-call override (e.g. multi-shop Admin webhooks):
+ShopifyAPI::Webhooks::Registry.process(
+  webhook_request,
+  expected_key_id: "shop:#{webhook_request.shop}",
+)
+```
+
+> **Rails (`shopify_app`) note:** When using `ShopifyApp::WebhookVerification`, the controller's `before_action :verify_request` already verifies the request at ingress before dispatching to `Registry.process(..., verify: false)`. Standalone callers should always leave `verify: true` (the default).

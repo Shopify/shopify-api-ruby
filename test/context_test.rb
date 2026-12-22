@@ -324,6 +324,18 @@ module ShopifyAPITest
       assert_equal(OpenSSL::OPENSSL_LIBRARY_VERSION, ShopifyAPI::Context.send(:openssl_library_version))
     end
 
+    def test_empty_webhook_key_id_is_normalized_to_nil
+      ShopifyAPI::Context.setup(
+        api_key: "test-key",
+        api_secret_key: "test-secret-key",
+        api_version: "2023-01",
+        is_private: true,
+        is_embedded: false,
+        webhook_key_id: "",
+      )
+      assert_nil(ShopifyAPI::Context.webhook_key_id)
+    end
+
     def teardown
       ShopifyAPI::Context.deactivate_session
     end
