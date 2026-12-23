@@ -3,6 +3,7 @@
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
 
+- [#1272](https://github.com/Shopify/shopify-api-ruby/issues/1272) and [#1273](https://github.com/Shopify/shopify-api-ruby/issues/1273) Raise `NoMethodError` for unknown REST property getters and report dynamic properties consistently from `respond_to?`.
 - Add per-attempt RFC 9421 (`tag="shopify-webhook-v1"`) webhook signature verification (`ShopifyAPI::Webhooks::Rfc9421Validator`) with RFC 9530 `Content-Digest` and a 5-minute replay window (±30s default clock skew). Falls back to legacy `[X-]Shopify-Hmac-SHA256` only when no `shopify-webhook-v1` signature is present; **a present but expired or invalid `shopify-webhook-v1` signature is always rejected even when the legacy HMAC is valid**. Adds optional `webhook_key_id:` to `ShopifyAPI::Context.setup` and `expected_key_id:` / `secrets:` / `verify:` to `ShopifyAPI::Webhooks::Registry.process` (see [Process a Webhook](docs/usage/webhooks.md#process-a-webhook)).
 
 ## 16.5.0 (2026-12-21)
