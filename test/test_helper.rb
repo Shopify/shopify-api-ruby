@@ -34,6 +34,7 @@ module Test
           logger: ::Logger.new(T.let(StringIO.new, StringIO)), # comment line to see logging on stdout
           user_agent_prefix: nil,
           old_api_secret_key: nil,
+          webhook_key_id: nil,
           log_level: :off,
         )
       end
@@ -51,6 +52,7 @@ module Test
           private_shop: T.nilable(String),
           user_agent_prefix: T.nilable(String),
           old_api_secret_key: T.nilable(String),
+          webhook_key_id: T.nilable(String),
           response_as_struct: T.nilable(T::Boolean),
           api_host: T.nilable(String),
           expiring_offline_access_tokens: T.nilable(T::Boolean),
@@ -68,6 +70,7 @@ module Test
         private_shop: "do-not-set",
         user_agent_prefix: nil,
         old_api_secret_key: nil,
+        webhook_key_id: "do-not-set",
         response_as_struct: nil,
         api_host: nil,
         expiring_offline_access_tokens: nil
@@ -84,6 +87,7 @@ module Test
           private_shop: private_shop != "do-not-set" ? private_shop : ShopifyAPI::Context.private_shop,
           user_agent_prefix: user_agent_prefix ? user_agent_prefix : ShopifyAPI::Context.user_agent_prefix,
           old_api_secret_key: old_api_secret_key ? old_api_secret_key : ShopifyAPI::Context.old_api_secret_key,
+          webhook_key_id: webhook_key_id != "do-not-set" ? webhook_key_id : ShopifyAPI::Context.webhook_key_id,
           log_level: :off,
           response_as_struct: response_as_struct || ShopifyAPI::Context.response_as_struct,
           api_host: api_host || ShopifyAPI::Context.api_host,
