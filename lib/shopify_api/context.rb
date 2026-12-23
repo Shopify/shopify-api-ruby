@@ -20,6 +20,7 @@ module ShopifyAPI
     @notified_missing_resources_folder = T.let({}, T::Hash[String, T::Boolean])
     @user_agent_prefix = T.let(nil, T.nilable(String))
     @old_api_secret_key = T.let(nil, T.nilable(String))
+    @webhook_key_id = T.let(nil, T.nilable(String))
     @response_as_struct = T.let(false, T.nilable(T::Boolean))
     @rest_disabled = T.let(false, T.nilable(T::Boolean))
 
@@ -49,6 +50,7 @@ module ShopifyAPI
           private_shop: T.nilable(String),
           user_agent_prefix: T.nilable(String),
           old_api_secret_key: T.nilable(String),
+          webhook_key_id: T.nilable(String),
           api_host: T.nilable(String),
           response_as_struct: T.nilable(T::Boolean),
           rest_disabled: T.nilable(T::Boolean),
@@ -70,6 +72,7 @@ module ShopifyAPI
         private_shop: nil,
         user_agent_prefix: nil,
         old_api_secret_key: nil,
+        webhook_key_id: nil,
         api_host: nil,
         response_as_struct: false,
         rest_disabled: false,
@@ -93,6 +96,7 @@ module ShopifyAPI
         @private_shop = private_shop
         @user_agent_prefix = user_agent_prefix
         @old_api_secret_key = old_api_secret_key&.empty? ? nil : old_api_secret_key
+        @webhook_key_id = webhook_key_id&.empty? ? nil : webhook_key_id
         @response_as_struct = response_as_struct
         @rest_disabled = rest_disabled
         @expiring_offline_access_tokens = T.must(expiring_offline_access_tokens)
@@ -162,7 +166,7 @@ module ShopifyAPI
       end
 
       sig { returns(T.nilable(String)) }
-      attr_reader :private_shop, :user_agent_prefix, :old_api_secret_key, :host, :api_host
+      attr_reader :private_shop, :user_agent_prefix, :old_api_secret_key, :webhook_key_id, :host, :api_host
 
       sig { returns(T::Boolean) }
       attr_reader :expiring_offline_access_tokens

@@ -84,6 +84,42 @@ module ShopifyAPITest
         assert_includes(error.message, "shopify-hmac-sha256 or x-shopify-hmac-sha256")
         assert_includes(error.message, "shopify-shop-domain or x-shopify-shop-domain")
       end
+
+      def test_allows_absent_legacy_hmac_when_signature_input_is_present
+        headers = {
+          "HTTP_X_SHOPIFY_TOPIC" => "orders/create",
+          "HTTP_X_SHOPIFY_SHOP_DOMAIN" => "shop.myshopify.com",
+          "HTTP_SIGNATURE_INPUT" => 'shopify-webhook=("content-digest" "x-shopify-webhook-id");' \
+            'created=1791396000;expires=1791396300;keyid="api-key";alg="hmac-sha256";tag="shopify-webhook-v1"',
+          "HTTP_SIGNATURE" => "shopify-webhook=:AAAA:",
+          "CONTENT_TYPE" => "application/json",
+          "rack.version" => [1, 3],
+        }
+
+        request = ShopifyAPI::Webhooks::Request.new(raw_body: "{}", headers: headers)
+
+        assert_nil(request.hmac)
+        assert_equal("orders/create", request.topic)
+        assert_equal("shop.myshopify.com", request.shop)
+        assert_equal("application/json", request.headers["content-type"])
+        refute(request.headers.key?("rack.version"))
+      end
+
+      def test_requires_legacy_hmac_when_only_wba_signature_input_is_present
+        headers = {
+          "HTTP_X_SHOPIFY_TOPIC" => "orders/create",
+          "HTTP_X_SHOPIFY_SHOP_DOMAIN" => "shop.myshopify.com",
+          "HTTP_SIGNATURE_INPUT" => 'sig1=("@method" "@target-uri");created=1791396000;expires=1791396300;' \
+            'keyid="wba-key";tag="web-bot-auth"',
+          "HTTP_SIGNATURE" => "sig1=:AAAA:",
+        }
+
+        error = assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
+          ShopifyAPI::Webhooks::Request.new(raw_body: "{}", headers: headers)
+        end
+
+        assert_includes(error.message, "shopify-hmac-sha256 or x-shopify-hmac-sha256")
+      end
     end
   end
 end
