@@ -34,6 +34,7 @@ Gem::Specification.new do |s|
 
   s.add_runtime_dependency("activesupport")
   s.add_runtime_dependency("addressable", "~> 2.7")
+  s.add_runtime_dependency("base64")
   s.add_runtime_dependency("concurrent-ruby")
   s.add_runtime_dependency("hash_diff")
   s.add_runtime_dependency("httparty")

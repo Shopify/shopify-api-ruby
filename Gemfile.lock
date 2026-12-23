@@ -4,6 +4,7 @@ PATH
     shopify_api (16.5.0)
       activesupport
       addressable (~> 2.7)
+      base64
       concurrent-ruby
       hash_diff
       httparty
