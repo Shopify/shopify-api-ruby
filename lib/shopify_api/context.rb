@@ -190,11 +190,18 @@ module ShopifyAPI
       sig { params(session: T.nilable(Auth::Session)).void }
       def activate_session(session)
         Thread.current[:shopify_api_active_session] = session
+        Thread.current[:shopify_api_rest_response_state_generation] = rest_response_state_generation + 1
       end
 
       sig { void }
       def deactivate_session
         Thread.current[:shopify_api_active_session] = nil
+        Thread.current[:shopify_api_rest_response_state_generation] = rest_response_state_generation + 1
+      end
+
+      sig { returns(Integer) }
+      def rest_response_state_generation
+        Thread.current[:shopify_api_rest_response_state_generation] ||= 0
       end
 
       sig { returns(String) }

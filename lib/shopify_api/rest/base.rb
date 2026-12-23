@@ -87,17 +87,18 @@ module ShopifyAPI
         end
         def base_find(session: nil, ids: {}, params: {})
           session ||= ShopifyAPI::Context.active_session
+          response_state_generation = ShopifyAPI::Context.rest_response_state_generation
 
           client = ShopifyAPI::Clients::Rest::Admin.new(session: session)
 
           path = T.must(get_path(http_method: :get, operation: :get, ids: ids))
           response = client.get(path: path, query: params.compact, headers: headers)
 
-          response_state[:prev_page_info] = response.prev_page_info
-          response_state[:next_page_info] = response.next_page_info
-
-          response_state[:retry_request_after] = response.retry_request_after
-          response_state[:api_call_limit] = response.api_call_limit
+          state = response_state(generation: response_state_generation)
+          state[:prev_page_info] = response.prev_page_info
+          state[:next_page_info] = response.next_page_info
+          state[:retry_request_after] = response.retry_request_after
+          state[:api_call_limit] = response.api_call_limit
 
           create_instances_from_response(response: response, session: T.must(session))
         end
@@ -309,10 +310,15 @@ module ShopifyAPI
 
         # The pagination and rate limit values from this resource class's last response. Thread#[] is
         # fiber-local, so fibers that share a thread each keep their own values.
-        sig { returns(T::Hash[Symbol, T.untyped]) }
-        def response_state
+        sig { params(generation: Integer).returns(T::Hash[Symbol, T.untyped]) }
+        def response_state(generation: ShopifyAPI::Context.rest_response_state_generation)
           states = (Thread.current[:shopify_api_rest_response_state] ||= {})
-          states[self] ||= {}
+          state = states[self]
+          if state.nil? || state[:generation] != generation
+            state = { generation: generation }
+            states[self] = state
+          end
+          state
         end
 
         # An ID fills exactly one segment of the request path. It is percent-encoded so that "/", "?",
