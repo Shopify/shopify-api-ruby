@@ -8,6 +8,7 @@ module ShopifyAPITest
   module Webhooks
     class RegistryTest < Test::Unit::TestCase
       include RegistryTestQueries
+      include TestHelpers::Rfc9421WebhookHelper
       def setup
         super
         @topic = "some/topic"
@@ -339,7 +340,7 @@ module ShopifyAPITest
       end
 
       def test_process_requires_a_json_object_body
-        ShopifyAPI::Utils::HmacValidator.stubs(:validate).returns(true)
+        ShopifyAPI::Webhooks::Rfc9421Validator.stubs(:validate_request).returns(true)
 
         ["[]", '"text"', "{", ' {"id":1}', "\n{\"id\":1}"].each do |body|
           request = ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: @headers)
@@ -356,6 +357,148 @@ module ShopifyAPITest
 
         assert_raises(ShopifyAPI::Errors::NoWebhookHandler) do
           ShopifyAPI::Webhooks::Registry.process(ShopifyAPI::Webhooks::Request.new(raw_body: "{}", headers: @headers))
+        end
+      end
+
+      def test_process_with_valid_rfc9421_signature_and_no_legacy_hmac
+        handler_called = false
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) { handler_called = true })
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: @topic, path: "path", delivery_method: :http, handler: handler,
+        )
+
+        body = '{"id":1}'
+        headers = build_rfc9421_headers(
+          body: body,
+          secret: ShopifyAPI::Context.api_secret_key,
+          key_id: ShopifyAPI::Context.api_key,
+        )
+
+        request = ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: headers)
+        ShopifyAPI::Webhooks::Registry.process(request)
+
+        assert(handler_called)
+      end
+
+      def test_process_with_rfc9421_old_api_secret_key_rotation
+        modify_context(old_api_secret_key: "OLD_SECRET_KEY")
+        handler_called = false
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) { handler_called = true })
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: @topic, path: "path", delivery_method: :http, handler: handler,
+        )
+
+        body = '{"id":1}'
+        headers = build_rfc9421_headers(
+          body: body,
+          secret: "OLD_SECRET_KEY",
+          key_id: ShopifyAPI::Context.api_key,
+        )
+
+        request = ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: headers)
+        ShopifyAPI::Webhooks::Registry.process(request)
+
+        assert(handler_called)
+      end
+
+      def test_process_enforces_api_key_as_default_keyid_and_supports_webhook_key_id_override
+        handler_called = false
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) { handler_called = true })
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: @topic, path: "path", delivery_method: :http, handler: handler,
+        )
+
+        body = '{"id":1}'
+        admin_headers = build_rfc9421_headers(
+          body: body,
+          secret: ShopifyAPI::Context.api_secret_key,
+          key_id: "shop:#{@shop}",
+        )
+
+        # Rejected by default because keyid != Context.api_key
+        assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
+          ShopifyAPI::Webhooks::Registry.process(
+            ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: admin_headers),
+          )
+        end
+        refute(handler_called)
+
+        # Accepted when Context.webhook_key_id is set
+        modify_context(webhook_key_id: "shop:#{@shop}")
+        ShopifyAPI::Webhooks::Registry.process(
+          ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: admin_headers),
+        )
+        assert(handler_called)
+      end
+
+      def test_process_explicit_expected_key_id_and_secrets_override_context
+        calls = 0
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) { calls += 1 })
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: @topic, path: "path", delivery_method: :http, handler: handler,
+        )
+
+        body = '{"id":1}'
+        headers = build_rfc9421_headers(
+          body: body,
+          secret: "override-secret",
+          key_id: "shop:override.myshopify.com",
+        )
+        request = ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: headers)
+
+        # Explicit expected_key_id: and secrets: take precedence over Context
+        ShopifyAPI::Webhooks::Registry.process(
+          request,
+          expected_key_id: "shop:override.myshopify.com",
+          secrets: ["override-secret"],
+        )
+        assert_equal(1, calls)
+      end
+
+      def test_process_with_verify_false_dispatches_once_and_still_rejects_non_json_object
+        calls = 0
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) { calls += 1 })
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: @topic, path: "path", delivery_method: :http, handler: handler,
+        )
+
+        body = '{"id":1}'
+        bad_sig_headers = build_rfc9421_headers(
+          body: body,
+          secret: "wrong-secret",
+          key_id: "wrong-key",
+        )
+        ShopifyAPI::Webhooks::Registry.process(
+          ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: bad_sig_headers),
+          verify: false,
+        )
+        assert_equal(1, calls)
+
+        assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
+          ShopifyAPI::Webhooks::Registry.process(
+            ShopifyAPI::Webhooks::Request.new(raw_body: "[]", headers: bad_sig_headers),
+            verify: false,
+          )
+        end
+        assert_equal(1, calls)
+      end
+
+      def test_process_fails_closed_on_expired_rfc9421_even_with_valid_legacy_hmac
+        body = '{"id":1}'
+        expired_headers = build_rfc9421_headers(
+          body: body,
+          secret: ShopifyAPI::Context.api_secret_key,
+          key_id: ShopifyAPI::Context.api_key,
+          created: Time.now.to_i - 600,
+          expires: Time.now.to_i - 300,
+        ).merge(
+          "x-shopify-hmac-sha256" => legacy_hmac(body, ShopifyAPI::Context.api_secret_key),
+        )
+
+        assert_raises(ShopifyAPI::Errors::InvalidWebhookError) do
+          ShopifyAPI::Webhooks::Registry.process(
+            ShopifyAPI::Webhooks::Request.new(raw_body: body, headers: expired_headers),
+          )
         end
       end
 
@@ -482,6 +625,23 @@ module ShopifyAPITest
       end
 
       private
+
+      def build_rfc9421_headers(body:, secret:, key_id:, created: Time.now.to_i, expires: Time.now.to_i + 300)
+        sign_webhook(
+          body: body,
+          headers: {
+            "content-type" => "application/json",
+            "x-shopify-topic" => @topic,
+            "x-shopify-shop-domain" => @shop,
+            "x-shopify-webhook-id" => "b1234-eefd-4c9e-9520-049845a02082",
+            "x-shopify-api-version" => "2024-01",
+          },
+          secret: secret,
+          key_id: key_id,
+          created: created,
+          expires: expires,
+        )
+      end
 
       def setup_queries_and_responses(queries, responses)
         ShopifyAPI::Webhooks::Registry.clear

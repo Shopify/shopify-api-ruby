@@ -185,9 +185,31 @@ module ShopifyAPI
 
           edges[0]["node"]["id"].to_s
         end
-        sig { params(request: Request).void }
-        def process(request)
-          raise Errors::InvalidWebhookError, "Invalid webhook HMAC." unless Utils::HmacValidator.validate(request)
+        sig do
+          params(
+            request: Request,
+            expected_key_id: T.nilable(String),
+            secrets: T.nilable(T::Array[T.nilable(String)]),
+            verify: T::Boolean,
+          ).void
+        end
+        def process(request, expected_key_id: nil, secrets: nil, verify: true)
+          if verify
+            effective_secrets = (secrets || [Context.api_secret_key, Context.old_api_secret_key])
+              .compact.reject(&:empty?)
+            effective_key_id = if expected_key_id && !expected_key_id.empty?
+              expected_key_id
+            else
+              Context.webhook_key_id || (Context.api_key.empty? ? nil : Context.api_key)
+            end
+            valid = Rfc9421Validator.validate_request(
+              raw_body: request.to_signable_string,
+              headers: request.headers,
+              secrets: effective_secrets,
+              expected_key_id: effective_key_id,
+            )
+            raise Errors::InvalidWebhookError, "Invalid webhook HMAC." unless valid
+          end
           raise Errors::InvalidWebhookError, "Webhook body is not a JSON object." unless json_object?(request)
 
           handler = @registry[request.topic]&.handler
