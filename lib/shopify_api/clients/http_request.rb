@@ -13,6 +13,7 @@ module ShopifyAPI
       prop :query, T.nilable(T::Hash[T.any(Symbol, String), T.untyped])
       prop :extra_headers, T.nilable(T::Hash[T.any(Symbol, String), T.untyped])
       prop :tries, Integer, default: 1
+      prop :retry_on_graphql_throttled, T::Boolean, default: false
       # Unset follows a redirect only to the scheme, host, and port the request was sent to. False follows none,
       # and true leaves redirect handling to HTTParty.
       prop :follow_redirects, T.nilable(T::Boolean)
