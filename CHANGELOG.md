@@ -2,6 +2,9 @@
 
 Note: For changes to the API, see https://shopify.dev/changelog?filter=api
 ## Unreleased
+- [#1443](https://github.com/Shopify/shopify-api-ruby/pull/1443) Add `ShopifyAPI::Utils::ShopValidator` (module) with `sanitize_shop_domain` and `sanitize!`.
+- [#1443](https://github.com/Shopify/shopify-api-ruby/pull/1443) `ShopifyAPI::Auth::TokenExchange.exchange_token` always uses the session token's `dest` claim, instead of the `shop` parameter, that is now deprecated. It will show a deprecation warning and the argument will be removed in the next major version.
+- [#1446](https://github.com/Shopify/shopify-api-ruby/pull/1446) `ShopifyAPI::Clients::HttpClient` requests now apply retry logic to 502/503/504 responses alongside 500s.
 
 - Add per-attempt RFC 9421 (`tag="shopify-webhook-v1"`) webhook signature verification (`ShopifyAPI::Webhooks::Rfc9421Validator`) with RFC 9530 `Content-Digest` and a 5-minute replay window (±30s default clock skew). Falls back to legacy `[X-]Shopify-Hmac-SHA256` only when no `shopify-webhook-v1` signature is present; **a present but expired or invalid `shopify-webhook-v1` signature is always rejected even when the legacy HMAC is valid**. Adds optional `webhook_key_id:` to `ShopifyAPI::Context.setup` and `expected_key_id:` / `secrets:` / `verify:` to `ShopifyAPI::Webhooks::Registry.process` (see [Process a Webhook](docs/usage/webhooks.md#process-a-webhook)).
 
