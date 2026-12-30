@@ -908,6 +908,299 @@ module ShopifyAPITest
           },
         }
       end
+
+      def uri_queries
+        check_query =
+          <<~QUERY
+            {
+              webhookSubscriptions(first: 1, topics: SOME_TOPIC) {
+                edges {
+                  node {
+                    id
+                    includeFields
+                    metafieldNamespaces
+                    filter
+                    uri
+                  }
+                }
+              }
+            }
+          QUERY
+
+        check_empty_response = {
+          "data" => {
+            "webhookSubscriptions" => {
+              "edges" => [],
+            },
+          },
+        }
+
+        register_update_response = {
+          "data" => {
+            "webhookSubscriptionUpdate" => {
+              "userErrors" => [],
+              "webhookSubscription" => { "id" => "gid://shopify/WebhookSubscription/12345" },
+            },
+          },
+        }
+
+        {
+          http: {
+            check_query: check_query,
+            check_empty_response: check_empty_response,
+            check_existing_response: {
+              "data" => {
+                "webhookSubscriptions" => {
+                  "edges" => [
+                    "node" => {
+                      "id" => "gid://shopify/WebhookSubscription/12345",
+                      "uri" => "https://app-address.com/test-webhooks",
+                    },
+                  ],
+                },
+              },
+            },
+            check_existing_response_with_attributes: {
+              "data" => {
+                "webhookSubscriptions" => {
+                  "edges" => [
+                    "node" => {
+                      "id" => "gid://shopify/WebhookSubscription/12345",
+                      "includeFields" => ["field1", "field2"],
+                      "metafieldNamespaces" => ["namespace1", "namespace2"],
+                      "filter" => "id:*",
+                      "uri" => "https://app-address.com/test-webhooks",
+                    },
+                  ],
+                },
+              },
+            },
+            register_add_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionCreate(topic: SOME_TOPIC, webhookSubscription: {uri: "https://app-address.com/test-webhooks", includeFields: ["field1", "field2"], metafieldNamespaces: ["namespace1", "namespace2"], filter: "id:*"}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                    }
+                  }
+                }
+              QUERY
+            register_add_with_fields_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionCreate(topic: SOME_TOPIC, webhookSubscription: {uri: "https://app-address.com/test-webhooks", includeFields: ["field1", "field2"]}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                      includeFields
+                    }
+                  }
+                }
+              QUERY
+            register_add_response: {
+              "data" => {
+                "webhookSubscriptionCreate" => {
+                  "userErrors" => [],
+                  "webhookSubscription" => {
+                    "id" => "gid://shopify/WebhookSubscription/12345",
+                    "includeFields" => ["field1", "field2"],
+                    "metafieldNamespaces" => ["namespace1", "namespace2"],
+                    "filter" => "id:*",
+                  },
+                },
+              },
+            },
+            register_add_with_fields_response: {
+              "data" => {
+                "webhookSubscriptionCreate" => {
+                  "userErrors" => [],
+                  "webhookSubscription" => {
+                    "id" => "gid://shopify/WebhookSubscription/12345",
+                    "includeFields" => ["field1", "field2"],
+                  },
+                },
+              },
+            },
+            register_update_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionUpdate(id: "gid://shopify/WebhookSubscription/12345", webhookSubscription: {uri: "https://app-address.com/test-webhooks-updated"}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                    }
+                  }
+                }
+              QUERY
+            register_update_response: register_update_response,
+          },
+          pub_sub: {
+            check_query: check_query,
+            check_empty_response: check_empty_response,
+            check_existing_response: {
+              "data" => {
+                "webhookSubscriptions" => {
+                  "edges" => [
+                    "node" => {
+                      "id" => "gid://shopify/WebhookSubscription/12345",
+                      "uri" => "pubsub://my-project-id:my-topic-id",
+                    },
+                  ],
+                },
+              },
+            },
+            check_existing_response_with_attributes: {
+              "data" => {
+                "webhookSubscriptions" => {
+                  "edges" => [
+                    "node" => {
+                      "id" => "gid://shopify/WebhookSubscription/12345",
+                      "includeFields" => ["field1", "field2"],
+                      "metafieldNamespaces" => ["namespace1", "namespace2"],
+                      "filter" => "id:*",
+                      "uri" => "pubsub://my-project-id:my-topic-id",
+                    },
+                  ],
+                },
+              },
+            },
+            register_add_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionCreate(topic: SOME_TOPIC, webhookSubscription: {uri: "pubsub://my-project-id:my-topic-id", includeFields: ["field1", "field2"], metafieldNamespaces: ["namespace1", "namespace2"], filter: "id:*"}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                    }
+                  }
+                }
+              QUERY
+            register_add_response: {
+              "data" => {
+                "webhookSubscriptionCreate" => {
+                  "userErrors" => [],
+                  "webhookSubscription" => {
+                    "id" => "gid://shopify/WebhookSubscription/12345",
+                    "includeFields" => ["field1", "field2"],
+                    "metafieldNamespaces" => ["namespace1", "namespace2"],
+                    "filter" => "id:*",
+                  },
+                },
+              },
+            },
+            register_update_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionUpdate(id: "gid://shopify/WebhookSubscription/12345", webhookSubscription: {uri: "pubsub://my-project-id:my-topic-id-updated"}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                    }
+                  }
+                }
+              QUERY
+            register_update_response: register_update_response,
+          },
+          event_bridge: {
+            check_query: check_query,
+            check_empty_response: check_empty_response,
+            check_existing_response: {
+              "data" => {
+                "webhookSubscriptions" => {
+                  "edges" => [
+                    "node" => {
+                      "id" => "gid://shopify/WebhookSubscription/12345",
+                      "uri" => "test-webhooks",
+                    },
+                  ],
+                },
+              },
+            },
+            check_existing_response_with_attributes: {
+              "data" => {
+                "webhookSubscriptions" => {
+                  "edges" => [
+                    "node" => {
+                      "id" => "gid://shopify/WebhookSubscription/12345",
+                      "includeFields" => ["field1", "field2"],
+                      "metafieldNamespaces" => ["namespace1", "namespace2"],
+                      "filter" => "id:*",
+                      "uri" => "test-webhooks",
+                    },
+                  ],
+                },
+              },
+            },
+            register_add_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionCreate(topic: SOME_TOPIC, webhookSubscription: {uri: "test-webhooks", includeFields: ["field1", "field2"], metafieldNamespaces: ["namespace1", "namespace2"], filter: "id:*"}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                    }
+                  }
+                }
+              QUERY
+            register_add_response: {
+              "data" => {
+                "webhookSubscriptionCreate" => {
+                  "userErrors" => [],
+                  "webhookSubscription" => {
+                    "id" => "gid://shopify/WebhookSubscription/12345",
+                    "includeFields" => ["field1", "field2"],
+                    "metafieldNamespaces" => ["namespace1", "namespace2"],
+                    "filter" => "id:*",
+                  },
+                },
+              },
+            },
+            register_update_query:
+              <<~QUERY,
+                mutation webhookSubscription {
+                  webhookSubscriptionUpdate(id: "gid://shopify/WebhookSubscription/12345", webhookSubscription: {uri: "test-webhooks-updated"}) {
+                    userErrors {
+                      field
+                      message
+                    }
+                    webhookSubscription {
+                      id
+                    }
+                  }
+                }
+              QUERY
+            register_update_response: register_update_response,
+          },
+        }
+      end
     end
   end
 end

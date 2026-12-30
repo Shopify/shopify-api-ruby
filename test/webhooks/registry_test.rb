@@ -672,5 +672,179 @@ module ShopifyAPITest
         update_registration_response
       end
     end
+
+    class RegistryUriTest < Test::Unit::TestCase
+      include RegistryTestQueries
+
+      URI_API_VERSION = "2025-10"
+
+      def setup
+        super
+        modify_context(api_version: URI_API_VERSION)
+        @topic = "some/topic"
+        @session = ShopifyAPI::Auth::Session.new(
+          shop: ShopifyAPI::Context.host_name,
+          access_token: "access_token",
+        )
+        @url = "#{ShopifyAPI::Context.host}/admin/api/#{ShopifyAPI::Context.api_version}/graphql.json"
+      end
+
+      RegistryTest::VALID_PROTOCOL_ADDRESSES.each do |protocol, addresses|
+        addresses.each do |address|
+          define_method("test_#{protocol}_no_registration_if_identical_uri_webhook_exists_with_address_#{address}") do
+            setup_queries_and_responses(
+              [uri_queries[protocol][:check_query]],
+              [uri_queries[protocol][:check_existing_response_with_attributes]],
+            )
+
+            response = add_and_register_webhook(
+              protocol,
+              address,
+              fields: "field1, field2",
+              metafield_namespaces: ["namespace1", "namespace2"],
+              filter: "id:*",
+            )
+
+            assert_nil(response.body)
+          end
+
+          define_method("test_#{protocol}_add_registration_with_uri_and_address_#{address}") do
+            setup_queries_and_responses(
+              [uri_queries[protocol][:check_query], uri_queries[protocol][:register_add_query]],
+              [uri_queries[protocol][:check_empty_response], uri_queries[protocol][:register_add_response]],
+            )
+
+            response = add_and_register_webhook(
+              protocol,
+              address,
+              fields: ["field1", "field2"],
+              metafield_namespaces: ["namespace1", "namespace2"],
+              filter: "id:*",
+            )
+
+            assert(response.success)
+            assert_equal(uri_queries[protocol][:register_add_response], response.body)
+          end
+
+          define_method("test_#{protocol}_update_registration_uri_with_address_#{address}") do
+            setup_queries_and_responses(
+              [uri_queries[protocol][:check_query], uri_queries[protocol][:register_update_query]],
+              [uri_queries[protocol][:check_existing_response], uri_queries[protocol][:register_update_response]],
+            )
+
+            response = add_and_register_webhook(protocol, address + "-updated")
+
+            assert(response.success)
+            assert_equal(uri_queries[protocol][:register_update_response], response.body)
+          end
+        end
+      end
+
+      def test_http_add_registration_with_uri_and_include_fields
+        setup_queries_and_responses(
+          [uri_queries[:http][:check_query], uri_queries[:http][:register_add_with_fields_query]],
+          [uri_queries[:http][:check_empty_response], uri_queries[:http][:register_add_with_fields_response]],
+        )
+
+        response = add_and_register_webhook(
+          :http,
+          "https://app-address.com/test-webhooks",
+          fields: ["field1", "field2"],
+        )
+
+        assert(response.success)
+        assert_equal(uri_queries[:http][:register_add_with_fields_response], response.body)
+      end
+
+      def test_2025_07_uses_legacy_fields_and_mutations
+        modify_context(api_version: "2025-07")
+        webhook_id = "gid://shopify/WebhookSubscription/12345"
+
+        http = build_registration(:http, "https://app-address.com/test-webhooks")
+        pub_sub = build_registration(:pub_sub, "pubsub://my-project-id:my-topic-id")
+        event_bridge = build_registration(:event_bridge, "test-webhooks")
+
+        assert_equal({ callbackUrl: "https://app-address.com/test-webhooks" }, http.subscription_args)
+        assert_equal({ pubSubProject: "my-project-id", pubSubTopic: "my-topic-id" }, pub_sub.subscription_args)
+        assert_equal({ arn: "test-webhooks" }, event_bridge.subscription_args)
+        assert_equal("pubSubWebhookSubscriptionCreate", pub_sub.mutation_name(nil))
+        assert_equal("pubSubWebhookSubscriptionUpdate", pub_sub.mutation_name(webhook_id))
+        assert_equal("eventBridgeWebhookSubscriptionCreate", event_bridge.mutation_name(nil))
+        assert_equal("eventBridgeWebhookSubscriptionUpdate", event_bridge.mutation_name(webhook_id))
+        [http, pub_sub, event_bridge].each do |registration|
+          assert_includes(registration.build_check_query, "endpoint")
+          refute_includes(registration.build_check_query, "uri")
+        end
+      end
+
+      def test_2025_10_uses_uri_fields_and_mutations
+        assert_uri_queries
+      end
+
+      def test_2026_01_uses_uri_fields_and_mutations
+        modify_context(api_version: "2026-01")
+        assert_uri_queries
+      end
+
+      def test_unstable_uses_uri_fields_and_mutations
+        modify_context(api_version: "unstable")
+        assert_uri_queries
+      end
+
+      private
+
+      def assert_uri_queries
+        webhook_id = "gid://shopify/WebhookSubscription/12345"
+
+        http = build_registration(:http, "https://app-address.com/test-webhooks")
+        pub_sub = build_registration(:pub_sub, "pubsub://my-project-id:my-topic-id")
+        event_bridge = build_registration(:event_bridge, "test-webhooks")
+
+        assert_equal({ uri: "https://app-address.com/test-webhooks" }, http.subscription_args)
+        assert_equal({ uri: "pubsub://my-project-id:my-topic-id" }, pub_sub.subscription_args)
+        assert_equal({ uri: "test-webhooks" }, event_bridge.subscription_args)
+        [http, pub_sub, event_bridge].each do |registration|
+          assert_equal("webhookSubscriptionCreate", registration.mutation_name(nil))
+          assert_equal("webhookSubscriptionUpdate", registration.mutation_name(webhook_id))
+          assert_includes(registration.build_check_query, "uri")
+          refute_includes(registration.build_check_query, "endpoint")
+        end
+      end
+
+      def build_registration(protocol, address)
+        handler = TestHelpers::FakeWebhookHandler.new(->(_data) {})
+        case protocol
+        when :http
+          ShopifyAPI::Webhooks::Registrations::Http.new(topic: @topic, path: address, handler: handler)
+        when :pub_sub
+          ShopifyAPI::Webhooks::Registrations::PubSub.new(topic: @topic, path: address)
+        when :event_bridge
+          ShopifyAPI::Webhooks::Registrations::EventBridge.new(topic: @topic, path: address)
+        end
+      end
+
+      def setup_queries_and_responses(queries, responses)
+        ShopifyAPI::Webhooks::Registry.clear
+        queries.zip(responses).each do |query, response|
+          stub_request(:post, @url)
+            .with(body: JSON.dump({ query: query, variables: nil }))
+            .to_return({ status: 200, body: JSON.dump(response) })
+        end
+      end
+
+      def add_and_register_webhook(protocol, address, fields: nil, metafield_namespaces: nil, filter: nil)
+        ShopifyAPI::Webhooks::Registry.add_registration(
+          topic: @topic,
+          delivery_method: protocol,
+          path: address,
+          handler: TestHelpers::FakeWebhookHandler.new(lambda do |data|
+          end),
+          fields: fields,
+          metafield_namespaces: metafield_namespaces,
+          filter: filter,
+        )
+        ShopifyAPI::Webhooks::Registry.register_all(session: @session)[0]
+      end
+    end
   end
 end
