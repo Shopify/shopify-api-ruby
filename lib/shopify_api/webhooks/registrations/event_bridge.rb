@@ -14,37 +14,64 @@ module ShopifyAPI
 
         sig { override.returns(T::Hash[Symbol, String]) }
         def subscription_args
-          { arn: callback_address, includeFields: fields,
-            metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          if webhook_uri_supported?
+            { uri: callback_address, includeFields: fields,
+              metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          else
+            { arn: callback_address, includeFields: fields,
+              metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          end
         end
 
         sig { override.params(webhook_id: T.nilable(String)).returns(String) }
         def mutation_name(webhook_id)
-          webhook_id ? "eventBridgeWebhookSubscriptionUpdate" : "eventBridgeWebhookSubscriptionCreate"
+          if webhook_uri_supported?
+            webhook_id ? "webhookSubscriptionUpdate" : "webhookSubscriptionCreate"
+          else
+            webhook_id ? "eventBridgeWebhookSubscriptionUpdate" : "eventBridgeWebhookSubscriptionCreate"
+          end
         end
 
         sig { override.returns(String) }
         def build_check_query
-          <<~QUERY
-            {
-              webhookSubscriptions(first: 1, topics: #{@topic}) {
-                edges {
-                  node {
-                    id
-                    includeFields
-                    metafieldNamespaces
-                    filter
-                    endpoint {
-                      __typename
-                      ... on WebhookEventBridgeEndpoint {
-                        arn
+          if webhook_uri_supported?
+            <<~QUERY
+              {
+                webhookSubscriptions(first: 1, topics: #{@topic}) {
+                  edges {
+                    node {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                      uri
+                    }
+                  }
+                }
+              }
+            QUERY
+          else
+            <<~QUERY
+              {
+                webhookSubscriptions(first: 1, topics: #{@topic}) {
+                  edges {
+                    node {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                      endpoint {
+                        __typename
+                        ... on WebhookEventBridgeEndpoint {
+                          arn
+                        }
                       }
                     }
                   }
                 }
               }
-            }
-          QUERY
+            QUERY
+          end
         end
 
         sig do
@@ -66,7 +93,12 @@ module ShopifyAPI
           unless edges.empty?
             node = edges[0]["node"]
             webhook_id = node["id"].to_s
-            current_address = node["endpoint"]["arn"].to_s
+            current_address =
+              if webhook_uri_supported?
+                node["uri"].to_s
+              else
+                node["endpoint"]["arn"].to_s
+              end
             fields = node["includeFields"] || []
             metafield_namespaces = node["metafieldNamespaces"] || []
             filter = node["filter"].to_s

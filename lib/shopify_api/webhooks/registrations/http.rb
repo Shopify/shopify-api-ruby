@@ -20,8 +20,13 @@ module ShopifyAPI
 
         sig { override.returns(T::Hash[Symbol, String]) }
         def subscription_args
-          { callbackUrl: callback_address, includeFields: fields,
-            metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          if webhook_uri_supported?
+            { uri: callback_address, includeFields: fields,
+              metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          else
+            { callbackUrl: callback_address, includeFields: fields,
+              metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          end
         end
 
         sig { override.params(webhook_id: T.nilable(String)).returns(String) }
@@ -31,26 +36,44 @@ module ShopifyAPI
 
         sig { override.returns(String) }
         def build_check_query
-          <<~QUERY
-            {
-              webhookSubscriptions(first: 1, topics: #{@topic}) {
-                edges {
-                  node {
-                    id
-                    includeFields
-                    metafieldNamespaces
-                    filter
-                    endpoint {
-                      __typename
-                      ... on WebhookHttpEndpoint {
-                        callbackUrl
+          if webhook_uri_supported?
+            <<~QUERY
+              {
+                webhookSubscriptions(first: 1, topics: #{@topic}) {
+                  edges {
+                    node {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                      uri
+                    }
+                  }
+                }
+              }
+            QUERY
+          else
+            <<~QUERY
+              {
+                webhookSubscriptions(first: 1, topics: #{@topic}) {
+                  edges {
+                    node {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                      endpoint {
+                        __typename
+                        ... on WebhookHttpEndpoint {
+                          callbackUrl
+                        }
                       }
                     }
                   }
                 }
               }
-            }
-          QUERY
+            QUERY
+          end
         end
 
         sig do
@@ -73,7 +96,9 @@ module ShopifyAPI
             node = edges[0]["node"]
             webhook_id = node["id"].to_s
             current_address =
-              if node.key?("endpoint")
+              if webhook_uri_supported?
+                node["uri"].to_s
+              elsif node.key?("endpoint")
                 node["endpoint"]["callbackUrl"].to_s
               else
                 node["callbackUrl"].to_s

@@ -14,41 +14,68 @@ module ShopifyAPI
 
         sig { override.returns(T::Hash[Symbol, String]) }
         def subscription_args
-          project_topic_pair = callback_address.gsub(%r{^pubsub://}, "").split(":")
-          project = project_topic_pair[0]
-          topic = project_topic_pair[1]
-          { pubSubProject: project, pubSubTopic: topic, includeFields: fields,
-            metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          if webhook_uri_supported?
+            { uri: callback_address, includeFields: fields,
+              metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          else
+            project_topic_pair = callback_address.gsub(%r{^pubsub://}, "").split(":")
+            project = project_topic_pair[0]
+            topic = project_topic_pair[1]
+            { pubSubProject: project, pubSubTopic: topic, includeFields: fields,
+              metafieldNamespaces: metafield_namespaces, filter: filter, }.compact
+          end
         end
 
         sig { override.params(webhook_id: T.nilable(String)).returns(String) }
         def mutation_name(webhook_id)
-          webhook_id ? "pubSubWebhookSubscriptionUpdate" : "pubSubWebhookSubscriptionCreate"
+          if webhook_uri_supported?
+            webhook_id ? "webhookSubscriptionUpdate" : "webhookSubscriptionCreate"
+          else
+            webhook_id ? "pubSubWebhookSubscriptionUpdate" : "pubSubWebhookSubscriptionCreate"
+          end
         end
 
         sig { override.returns(String) }
         def build_check_query
-          <<~QUERY
-            {
-              webhookSubscriptions(first: 1, topics: #{@topic}) {
-                edges {
-                  node {
-                    id
-                    includeFields
-                    metafieldNamespaces
-                    filter
-                    endpoint {
-                      __typename
-                      ... on WebhookPubSubEndpoint {
-                        pubSubProject
-                        pubSubTopic
+          if webhook_uri_supported?
+            <<~QUERY
+              {
+                webhookSubscriptions(first: 1, topics: #{@topic}) {
+                  edges {
+                    node {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                      uri
+                    }
+                  }
+                }
+              }
+            QUERY
+          else
+            <<~QUERY
+              {
+                webhookSubscriptions(first: 1, topics: #{@topic}) {
+                  edges {
+                    node {
+                      id
+                      includeFields
+                      metafieldNamespaces
+                      filter
+                      endpoint {
+                        __typename
+                        ... on WebhookPubSubEndpoint {
+                          pubSubProject
+                          pubSubTopic
+                        }
                       }
                     }
                   }
                 }
               }
-            }
-          QUERY
+            QUERY
+          end
         end
 
         sig do
@@ -71,7 +98,11 @@ module ShopifyAPI
             node = edges[0]["node"]
             webhook_id = node["id"].to_s
             current_address =
-              "pubsub://#{node["endpoint"]["pubSubProject"]}:#{node["endpoint"]["pubSubTopic"]}"
+              if webhook_uri_supported?
+                node["uri"].to_s
+              else
+                "pubsub://#{node["endpoint"]["pubSubProject"]}:#{node["endpoint"]["pubSubTopic"]}"
+              end
             fields = node["includeFields"] || []
             metafield_namespaces = node["metafieldNamespaces"] || []
             filter = node["filter"].to_s

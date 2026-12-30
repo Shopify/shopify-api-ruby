@@ -9,6 +9,7 @@ module ShopifyAPI
       abstract!
 
       FIELDS_DELIMITER = ","
+      WEBHOOK_URI_MIN_API_VERSION = "2025-10"
 
       sig { returns(String) }
       attr_reader :topic
@@ -39,6 +40,12 @@ module ShopifyAPI
         @fields = T.let(fields_array&.map(&:strip)&.compact, T.nilable(T::Array[String]))
         @metafield_namespaces = T.let(metafield_namespaces&.map(&:strip)&.compact, T.nilable(T::Array[String]))
         @filter = filter
+      end
+
+      sig { returns(T::Boolean) }
+      def webhook_uri_supported?
+        version = ShopifyAPI::Context.api_version
+        version == "unstable" || version >= WEBHOOK_URI_MIN_API_VERSION
       end
 
       sig { abstract.returns(String) }
